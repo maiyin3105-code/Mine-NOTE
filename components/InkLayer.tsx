@@ -25,7 +25,7 @@ interface Props {
   eraserMode?: "partial" | "stroke";
 }
 
-export const ERASER_SIZES = [{ label: "Nhỏ", r: 0.006 }, { label: "Vừa", r: 0.012 }, { label: "To", r: 0.026 }];
+export const ERASER_SIZES = [{ label: "Nhỏ", r: 0.006 }, { label: "Vừa", r: 0.016 }, { label: "To", r: 0.032 }];
 
 /** Inserts points so that no gap between neighbours is larger than `step`. */
 function densify(pts: InkPoint[], step: number): InkPoint[] {
@@ -118,7 +118,7 @@ export function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, W: number) 
   ctx.restore();
 }
 
-export default function InkLayer({ width, height, strokes, tool, color, size, penOnly, onChange, scrollEl, onTap, tapMode, eraserRadius = 0.012, eraserMode = "partial" }: Props) {
+export default function InkLayer({ width, height, strokes, tool, color, size, penOnly, onChange, scrollEl, onTap, tapMode, eraserRadius = 0.016, eraserMode = "partial" }: Props) {
   const baseRef = useRef<HTMLCanvasElement>(null);
   const liveRef = useRef<HTMLCanvasElement>(null);
   const cur = useRef<Stroke | null>(null);

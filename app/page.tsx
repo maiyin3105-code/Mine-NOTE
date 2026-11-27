@@ -3,9 +3,9 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
-import { ArrowRight, GraduationCap, Plus, Check, Trash2, Layers, Clock, Flame, FileText, BookOpen, Upload, Sparkles, Activity as ActIcon } from "lucide-react";
+import { ArrowRight, GraduationCap, Plus, Check, Trash2, Layers, Clock, Flame, FileText, BookOpen, Upload, Sparkles, ShieldCheck, Activity as ActIcon } from "lucide-react";
 import { db, todayKey, uid } from "@/lib/db";
-import { useSettings } from "@/lib/settings";
+import { useSettings, type DashWidgetId } from "@/lib/settings";
 import { DocThumb, Cover } from "@/components/shared";
 import { timeAgo } from "@/components/ui";
 import { COMPANIONS } from "@/lib/companions";
@@ -31,6 +31,7 @@ export default function Home() {
   const days = useLiveQuery(() => db.studyDays.toArray(), []) ?? [];
   const activity = useLiveQuery(() => db.activity.orderBy("at").reverse().filter((a) => a.type !== "session").limit(7).toArray(), []) ?? [];
   const counts = useLiveQuery(async () => ({ docs: await db.documents.count(), books: await db.notebooks.count() }), []) ?? { docs: 0, books: 0 };
+  const backupInfo = useLiveQuery(async () => ({ last: (await db.kv.get("last-backup"))?.value as number | undefined, snooze: (await db.kv.get("backup-snooze"))?.value as number | undefined }), []);
   const [newTask, setNewTask] = useState("");
   const [ask, setAsk] = useState("");
 
@@ -77,25 +78,8 @@ export default function Home() {
     setNewTask("");
   };
 
-  return (
-    <div className="content">
-      <div className="page-head" style={{ marginBottom: 30 }}>
-        <div className="grow">
-          <div className="eyebrow">{now ? now.toLocaleDateString("vi-VN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : " "}</div>
-          <h1 style={{ fontSize: "2.6rem" }}>{now ? greeting(now.getHours()) : "Xin chào"}{settings.name ? `, ${settings.name}` : ""}.</h1>
-          <p className="lede">A little space to learn big things. {todaySec >= goal && goal > 0 ? "Bạn đã đạt mục tiêu hôm nay rồi!" : "Hôm nay mình học một chút thôi cũng được."}</p>
-        </div>
-        {comp && (
-          <Link href="/settings#companions" className="row" style={{ gap: 10 }} title="Bạn đồng hành học tập">
-            <div style={{ width: 54, height: 54, borderRadius: 14, overflow: "hidden", border: "1px solid var(--line)" }}>{imgs[comp.id] && <img src={imgs[comp.id]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}</div>
-            <div className="small soft" style={{ maxWidth: 150, fontFamily: "var(--font-read)" }}><b style={{ color: "var(--mocha)" }}>{comp.name}</b><br />cùng học với bạn hôm nay</div>
-          </Link>
-        )}
-      </div>
-
-      <div className="grid dash-grid">
-        <div className="col" style={{ gap: 18 }}>
-          {/* Continue learning */}
+  const widgets: Record<DashWidgetId, React.ReactNode> = {
+    continue: (
           <div className="card pad-l">
             <div className="card-title">Tiếp tục học</div>
             {!cont ? (
@@ -126,8 +110,8 @@ export default function Home() {
               </Link>
             )}
           </div>
-
-          {/* AI Tutor quick access */}
+    ),
+    ai: (
           <div className="card pad-l" style={{ background: "linear-gradient(135deg, var(--surface), var(--surface-2))" }}>
             <div className="card-title"><GraduationCap size={21} color="var(--gold)" /> Hỏi AI Tutor</div>
             <form className="row" onSubmit={(e) => { e.preventDefault(); router.push(`/tutor${ask.trim() ? `?q=${encodeURIComponent(ask.trim())}` : ""}`); }}>
@@ -136,8 +120,8 @@ export default function Home() {
             </form>
             <p className="tiny muted" style={{ marginBottom: 0 }}>AI trả lời dựa trên tài liệu và sổ tay bạn chọn, có trích dẫn trang.</p>
           </div>
-
-          {/* Recent docs & books */}
+    ),
+    docs: (
           <div className="card pad-l">
             <div className="card-title"><FileText size={19} color="var(--mocha)" /> Tài liệu mở gần đây <Link href="/documents" className="more">Tất cả {counts.docs} →</Link></div>
             {docs.length === 0 ? <p className="soft small">Chưa mở tài liệu nào.</p> : (
@@ -151,6 +135,8 @@ export default function Home() {
               </div>
             )}
           </div>
+    ),
+    books: (
           <div className="card pad-l">
             <div className="card-title"><BookOpen size={19} color="var(--slate)" /> Sổ tay chỉnh sửa gần đây <Link href="/books" className="more">Tất cả {counts.books} →</Link></div>
             {books.length === 0 ? <p className="soft small">Chưa có sổ tay.</p> : (
@@ -161,10 +147,8 @@ export default function Home() {
               </div>
             )}
           </div>
-        </div>
-
-        <div className="col" style={{ gap: 18 }}>
-          {/* Progress overview */}
+    ),
+    today: (
           <Link href="/progress" className="card pad-l" style={{ display: "block" }}>
             <div className="card-title">Hôm nay</div>
             <div className="row" style={{ gap: 18 }}>
@@ -176,8 +160,8 @@ export default function Home() {
               </div>
             </div>
           </Link>
-
-          {/* Tasks */}
+    ),
+    tasks: (
           <div className="card pad-l">
             <div className="card-title">Việc học hôm nay</div>
             {dueNow > 0 && (
@@ -198,8 +182,8 @@ export default function Home() {
               <button className="btn icon small" type="submit" aria-label="Thêm"><Plus size={17} /></button>
             </form>
           </div>
-
-          {/* Upcoming revision */}
+    ),
+    revision: (
           <div className="card pad-l">
             <div className="card-title"><Layers size={19} color="var(--gold)" /> Lịch ôn tập</div>
             {cards.length === 0 ? (
@@ -217,8 +201,8 @@ export default function Home() {
               </>
             )}
           </div>
-
-          {/* Activity */}
+    ),
+    activity: (
           <div className="card pad-l">
             <div className="card-title"><Sparkles size={18} color="var(--gold)" /> Hoạt động gần đây</div>
             {activity.length === 0 ? <p className="soft small" style={{ margin: 0 }}>Hoạt động học của bạn sẽ hiện ở đây.</p> : activity.map((a) => (
@@ -229,7 +213,44 @@ export default function Home() {
               </div>
             ))}
           </div>
+    ),
+  };
+  const rd = settings.backupReminderDays;
+  const needBackup = !!backupInfo && rd > 0 && counts.docs + counts.books > 0
+    && (!backupInfo.last || Date.now() - backupInfo.last > rd * 86400000)
+    && (!backupInfo.snooze || Date.now() - backupInfo.snooze > 86400000);
+  const layout = settings.dashboard.filter((w) => w.visible);
+  const mainW = layout.filter((w) => w.col === "main");
+  const sideW = layout.filter((w) => w.col === "side");
+
+  return (
+    <div className="content">
+      <div className="page-head" style={{ marginBottom: 30 }}>
+        <div className="grow">
+          <div className="eyebrow">{now ? now.toLocaleDateString("vi-VN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : " "}</div>
+          <h1 style={{ fontSize: "2.6rem" }}>{now ? greeting(now.getHours()) : "Xin chào"}{settings.name ? `, ${settings.name}` : ""}.</h1>
+          <p className="lede">A little space to learn big things. {todaySec >= goal && goal > 0 ? "Bạn đã đạt mục tiêu hôm nay rồi!" : "Hôm nay mình học một chút thôi cũng được."}</p>
         </div>
+        {comp && (
+          <Link href="/settings?tab=experience" className="row" style={{ gap: 10 }} title="Bạn đồng hành học tập">
+            <div style={{ width: 54, height: 54, borderRadius: 14, overflow: "hidden", border: "1px solid var(--line)" }}>{imgs[comp.id] && <img src={imgs[comp.id]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}</div>
+            <div className="small soft" style={{ maxWidth: 150, fontFamily: "var(--font-read)" }}><b style={{ color: "var(--mocha)" }}>{comp.name}</b><br />cùng học với bạn hôm nay</div>
+          </Link>
+        )}
+      </div>
+
+      {needBackup && (
+        <div className="notice gold" style={{ marginBottom: "var(--gap)" }}>
+          <ShieldCheck size={20} style={{ flexShrink: 0 }} />
+          <div className="grow small">{backupInfo?.last ? `Đã ${Math.floor((Date.now() - backupInfo.last) / 86400000)} ngày chưa sao lưu.` : "Bạn chưa sao lưu lần nào."} Dữ liệu chỉ nằm trên thiết bị này, một bản sao lưu nhỏ sẽ giữ an toàn cho ghi chép của bạn.</div>
+          <Link href="/settings?tab=data" className="btn small primary">Sao lưu</Link>
+          <button className="btn small ghost" onClick={() => db.kv.put({ key: "backup-snooze", value: Date.now() })}>Để sau</button>
+        </div>
+      )}
+      <div className={`grid ${mainW.length && sideW.length ? "dash-grid" : ""}`}>
+        {mainW.length > 0 && <div className="col" style={{ gap: "var(--gap)" }}>{mainW.map((w) => <div key={w.id} className="dash-widget">{widgets[w.id]}</div>)}</div>}
+        {sideW.length > 0 && <div className="col" style={{ gap: "var(--gap)" }}>{sideW.map((w) => <div key={w.id} className="dash-widget">{widgets[w.id]}</div>)}</div>}
+        {layout.length === 0 && <p className="soft">Bạn đã ẩn mọi mục của Trang chủ. Bật lại trong <Link href="/settings?tab=workspace" style={{ color: "var(--mocha)", fontWeight: 600 }}>Cài đặt → Không gian làm việc</Link>.</p>}
       </div>
     </div>
   );

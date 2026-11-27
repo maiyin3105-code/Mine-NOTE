@@ -14,7 +14,16 @@ export const COVERS: { id: string; name: string; bg: string; ink: string }[] = [
   { id: "marble", name: "Marble", bg: "radial-gradient(circle at 20% 30%,rgba(255,255,255,.7),transparent 40%),radial-gradient(circle at 80% 70%,rgba(184,195,201,.5),transparent 45%),linear-gradient(135deg,#ece7df,#d9d2c6)", ink: "#4b3028" },
   { id: "night", name: "Midnight", bg: "linear-gradient(160deg,#2f2a2e,#1f1b1e)", ink: "#c5a66d" },
 ];
-export const coverOf = (id: string) => COVERS.find((c) => c.id === id) ?? COVERS[0];
+/** Covers can be a preset id or a custom colour stored as "custom:#rrggbb". */
+export function coverOf(id: string) {
+  if (id?.startsWith("custom:")) {
+    const hex = id.slice(7);
+    const n = parseInt(hex.replace("#", ""), 16);
+    const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+    return { id, name: "Màu riêng", bg: `linear-gradient(160deg, ${hex}, color-mix(in srgb, ${hex} 78%, #000))`, ink: lum > 0.6 ? "#3a2620" : "#fbf6ee" };
+  }
+  return COVERS.find((c) => c.id === id) ?? COVERS[0];
+}
 
 export const TEMPLATES: { id: TemplateKind; name: string; desc: string }[] = [
   { id: "blank", name: "Trống", desc: "Trang trắng, tự do" },

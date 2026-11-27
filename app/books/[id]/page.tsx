@@ -39,8 +39,6 @@ function pageHtml(p: NotebookPage) {
   try { return generateHTML(p.content as Parameters<typeof generateHTML>[0], baseExtensions()); } catch { return `<pre>${p.text}</pre>`; }
 }
 
-const PEN_COLORS = ["#2f201b", "#526b79", "#a35d44", "#4d6340", "#805b45", "#c5a66d"];
-const HL_COLORS = ["#f2d675", "#bfe0b5", "#f5b8a8", "#b7d3e6"];
 
 export default function NotebookPageView() {
   const { id } = useParams<{ id: string }>();
@@ -201,11 +199,14 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   page: NotebookPage; listOpen: boolean; toggleList: () => void; focus: boolean; setFocus: (v: boolean) => void; onNewPage: () => void;
 }) {
   const { settings } = useSettings();
+  const PEN_COLORS = settings.penColors;
+  const HL_COLORS = settings.highlightColors;
+  const PEN_SIZES = settings.penWidths;
   const [mode, setMode] = useState<"type" | "write">(page.strokes.length && !page.text ? "write" : "type");
   const [tool, setTool] = useState<InkTool>("pen");
   const [color, setColor] = useState(PEN_COLORS[0]);
   const [hl, setHl] = useState(HL_COLORS[0]);
-  const [size, setSize] = useState(2.4);
+  const [size, setSize] = useState(PEN_SIZES[1] ?? 2.4);
   const [strokes, setStrokes] = useState<Stroke[]>(page.strokes);
   const [minH, setMinH] = useState(page.height);
   const [contentH, setContentH] = useState(page.height);
@@ -319,7 +320,8 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
               ))}
               {tool === "pen" && (
                 <select className="select" style={{ width: 84, minHeight: 36, fontSize: 14 }} value={size} onChange={(e) => setSize(Number(e.target.value))} aria-label="Độ dày">
-                  <option value={1.4}>Mảnh</option><option value={2.4}>Vừa</option><option value={3.8}>Đậm</option><option value={6}>Rất đậm</option>
+                  {PEN_SIZES.map((w, i) => <option key={i} value={w}>{["Mảnh", "Vừa", "Đậm"][i] ?? w}</option>)}
+                  <option value={Math.round(PEN_SIZES[2] * 1.5 * 10) / 10}>Rất đậm</option>
                 </select>
               )}
               <span className="sep" />
@@ -371,6 +373,9 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
 }
 
 function FormatBar({ editor, onImage }: { editor: Editor | null; onImage: () => void }) {
+  const { settings } = useSettings();
+  const HL_COLORS = settings.highlightColors;
+  const show = (g: string) => !settings.hiddenNotebookTools.includes(g);
   const [, force] = useState(0);
   useEffect(() => {
     if (!editor) return;
@@ -387,33 +392,45 @@ function FormatBar({ editor, onImage }: { editor: Editor | null; onImage: () => 
   const inTable = editor.isActive("table");
   return (
     <div className="fmt-bar">
-      <B on={editor.isActive("heading", { level: 1 })} run={() => c().toggleHeading({ level: 1 }).run()} label="Tiêu đề lớn"><Heading1 size={18} /></B>
+{show("headings") && <>
+            <B on={editor.isActive("heading", { level: 1 })} run={() => c().toggleHeading({ level: 1 }).run()} label="Tiêu đề lớn"><Heading1 size={18} /></B>
       <B on={editor.isActive("heading", { level: 2 })} run={() => c().toggleHeading({ level: 2 }).run()} label="Tiêu đề"><Heading2 size={18} /></B>
       <B on={editor.isActive("heading", { level: 3 })} run={() => c().toggleHeading({ level: 3 }).run()} label="Tiêu đề nhỏ"><Heading3 size={18} /></B>
+      </>}
+      {show("marks") && <>
       <B on={editor.isActive("bold")} run={() => c().toggleBold().run()} label="Đậm"><Bold size={17} /></B>
       <B on={editor.isActive("italic")} run={() => c().toggleItalic().run()} label="Nghiêng"><Italic size={17} /></B>
       <B on={editor.isActive("underline")} run={() => c().toggleUnderline().run()} label="Gạch chân"><UIcon size={17} /></B>
       <B on={editor.isActive("strike")} run={() => c().toggleStrike().run()} label="Gạch ngang"><Strikethrough size={17} /></B>
-      {HL_COLORS.slice(0, 3).map((col) => (
+      </>}
+      {show("highlight") && HL_COLORS.slice(0, 3).map((col) => (
         <B key={col} on={editor.isActive("highlight", { color: col })} run={() => c().toggleHighlight({ color: col }).run()} label="Tô sáng">
-          <Hl size={16} color={col === "#f2d675" ? "#b8962c" : col === "#bfe0b5" ? "#5f8a50" : "#c0705a"} />
+          <span style={{ display: "inline-flex", width: 22, height: 22, borderRadius: 6, background: col, alignItems: "center", justifyContent: "center" }}><Hl size={14} color="#3a2620" /></span>
         </B>
       ))}
+      {show("size") && <>
       <select className="select" style={{ width: 78, minHeight: 36, fontSize: 14, padding: "0 22px 0 8px" }} aria-label="Cỡ chữ"
         value={(editor.getAttributes("textStyle").fontSize as string) || ""}
         onChange={(e) => (e.target.value ? c().setFontSize(e.target.value).run() : c().unsetFontSize().run())}>
         <option value="">Cỡ</option><option value="15px">Nhỏ</option><option value="18px">Vừa</option><option value="22px">Lớn</option><option value="28px">Rất lớn</option>
       </select>
+      </>}
+      {show("color") && <>
       <select className="select" style={{ width: 70, minHeight: 36, fontSize: 14, padding: "0 22px 0 8px" }} aria-label="Màu chữ"
         value={(editor.getAttributes("textStyle").color as string) || ""}
         onChange={(e) => (e.target.value ? c().setColor(e.target.value).run() : c().unsetColor().run())}>
         <option value="">Màu</option><option value="#4b3028">Nâu</option><option value="#526b79">Xanh</option><option value="#a35d44">Đỏ</option><option value="#4d6340">Lục</option><option value="#8a6a2f">Vàng</option>
       </select>
+      </>}
+      {show("lists") && <>
       <B on={editor.isActive("bulletList")} run={() => c().toggleBulletList().run()} label="Danh sách"><List size={18} /></B>
       <B on={editor.isActive("orderedList")} run={() => c().toggleOrderedList().run()} label="Danh sách số"><ListOrdered size={18} /></B>
       <B on={editor.isActive("blockquote")} run={() => c().toggleBlockquote().run()} label="Trích dẫn"><Quote size={17} /></B>
+      </>}
+      {show("align") && <>
       <B on={editor.isActive({ textAlign: "center" })} run={() => c().setTextAlign(editor.isActive({ textAlign: "center" }) ? "left" : "center").run()} label="Căn giữa">{editor.isActive({ textAlign: "center" }) ? <AlignCenter size={17} /> : <AlignLeft size={17} />}</B>
-      <B run={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} label="Chèn bảng"><TableIcon size={17} /></B>
+      </>}
+      {show("table") && <B run={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} label="Chèn bảng"><TableIcon size={17} /></B>}
       {inTable && (
         <>
           <B run={() => c().addRowAfter().run()} label="Thêm hàng"><Rows3 size={16} /></B>
@@ -421,7 +438,7 @@ function FormatBar({ editor, onImage }: { editor: Editor | null; onImage: () => 
           <B run={() => c().deleteTable().run()} label="Xóa bảng"><Trash2 size={16} /></B>
         </>
       )}
-      <B run={onImage} label="Chèn ảnh"><ImagePlus size={17} /></B>
+      {show("image") && <B run={onImage} label="Chèn ảnh"><ImagePlus size={17} /></B>}
       <B run={() => editor.chain().focus().undo().run()} label="Hoàn tác"><Undo2 size={17} /></B>
       <B run={() => editor.chain().focus().redo().run()} label="Làm lại"><Redo2 size={17} /></B>
     </div>

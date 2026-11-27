@@ -9,6 +9,7 @@ import {
 import { SettingsProvider, useSettings } from "@/lib/settings";
 import StudyTracker from "./StudyTracker";
 import CompanionHost from "./CompanionHost";
+import PwaManager from "./PwaManager";
 
 const NAV = [
   { href: "/", label: "Trang chủ", en: "Home", icon: Home },
@@ -18,7 +19,7 @@ const NAV = [
   { href: "/practice", label: "Luyện tập", en: "Study & Practice Lab", icon: FlaskConical },
   { href: "/library", label: "Smart Library", en: "Smart Library", icon: Library },
   { href: "/progress", label: "Tiến độ", en: "My Progress", icon: BarChart3 },
-  { href: "/settings", label: "Cài đặt", en: "Settings", icon: SettingsIcon },
+  { href: "/settings", label: "My Space", en: "Settings & personalization", icon: SettingsIcon },
 ];
 
 interface ShellCtx {
@@ -76,15 +77,15 @@ function Shell({ children }: { children: ReactNode }) {
       <div className={`shell ${focus ? "focus-mode" : ""} ${collapsed ? "collapsed-shell" : ""}`}>
         <aside className={`sidebar ${open ? "open" : ""} ${collapsed ? "collapsed" : ""}`} aria-label="Điều hướng chính">
           <div className="brand">
-            <div className="brand-title">THE KNOWLEDGE<br />DESK</div>
-            <div className="brand-sub">A little space to learn big things</div>
+            <div className="brand-title">MINE<br />NOTE</div>
+            {settings.sidebarTagline && <div className="brand-sub">A little space to learn big things</div>}
             <div className="row between" style={{ marginTop: 12 }}>
               <div className="brand-rule" style={{ marginTop: 0 }} />
               <button className="btn icon small ghost only-desk" onClick={() => update({ sidebarCollapsed: true })} aria-label="Thu gọn menu" title="Thu gọn menu"><ChevronLeft size={18} /></button>
             </div>
           </div>
           <nav className="nav">
-            {NAV.map((n) => {
+            {NAV.filter((n) => n.href === "/" || n.href === "/settings" || !settings.hiddenNav.includes(n.href)).map((n) => {
               const active = n.href === "/" ? pathname === "/" : pathname.startsWith(n.href);
               const Icon = n.icon;
               return (
@@ -95,10 +96,10 @@ function Shell({ children }: { children: ReactNode }) {
               );
             })}
           </nav>
-          <div className="nav-foot">
+          {settings.sidebarFooter && <div className="nav-foot">
             <span>Dữ liệu được lưu trên thiết bị này.</span>
-            <Link href="/settings#backup" style={{ color: "var(--mocha)", fontWeight: 600 }}>Sao lưu dữ liệu →</Link>
-          </div>
+            <Link href="/settings?tab=data" style={{ color: "var(--mocha)", fontWeight: 600 }}>Sao lưu dữ liệu →</Link>
+          </div>}
         </aside>
         <div className={`scrim ${open ? "open" : ""}`} onClick={() => setOpen(false)} />
         <div className="main">
@@ -126,6 +127,7 @@ function Shell({ children }: { children: ReactNode }) {
       </div>
       <StudyTracker />
       <CompanionHost />
+      <PwaManager />
     </Ctx.Provider>
   );
 }

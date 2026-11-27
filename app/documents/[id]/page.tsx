@@ -17,8 +17,6 @@ import { useSettings } from "@/lib/settings";
 type Tool = "select" | "pen" | "highlighter" | "eraser" | "sticky" | "comment";
 type PDFDoc = Awaited<ReturnType<Awaited<ReturnType<typeof getPdfjs>>["getDocument"]>["promise"]>;
 
-const PEN_COLORS = ["#3a2620", "#526b79", "#a35d44", "#4d6340", "#c5a66d"];
-const HL_COLORS = ["#f2d675", "#bfe0b5", "#f5b8a8", "#b7d3e6", "#e4c8f0"];
 const NOTE_COLORS = ["#f6e3a6", "#f3c9b8", "#cfe1c6", "#c9dbe8"];
 
 const emptyAnn = (docId: string, page: number): PageAnnotations => ({ id: `${docId}:${page}`, docId, page, strokes: [], marks: [], notes: [], updatedAt: 0 });
@@ -34,10 +32,15 @@ export default function ReaderPage() {
 
   const [anns, setAnns] = useState<Record<number, PageAnnotations>>({});
   const [annLoaded, setAnnLoaded] = useState(false);
+  const PEN_COLORS = settings.penColors;
+  const HL_COLORS = settings.highlightColors;
+  const PEN_SIZES = settings.penWidths;
+  const hidden = (t: string) => settings.hiddenReaderTools.includes(t);
   const [tool, setTool] = useState<Tool>("select");
   const [penColor, setPenColor] = useState(PEN_COLORS[0]);
   const [hlColor, setHlColor] = useState(HL_COLORS[0]);
-  const [penSize, setPenSize] = useState(2.6);
+  const [penSize, setPenSize] = useState(PEN_SIZES[1] ?? 2.6);
+  useEffect(() => { if (settings.autoFocusReader) setFocus(true); return () => setFocus(false); }, [settings.autoFocusReader, setFocus]);
   const [zoom, setZoom] = useState(1);
   const [view, setView] = useState<"page" | "reflow">("page");
   const [side, setSide] = useState<"toc" | "search" | "bookmarks" | "notes" | null>(null);
@@ -387,7 +390,7 @@ export default function ReaderPage() {
         </aside>
       )}
 
-      <div className="reader-main" ref={mainRef}>
+      <div className={`reader-main ${view === "reflow" ? "reflow-on" : ""}`} ref={mainRef}>
         <div className="tool-dock" style={{ paddingTop: 8 }}>
           <div className="toolbar">
             <button className={`btn icon small ${side ? "on" : "ghost"}`} onClick={() => setSide(side ? null : "toc")} aria-label="Bảng bên" title="Mục lục, tìm kiếm, ghi chú"><PanelLeft size={18} /></button>
@@ -395,11 +398,11 @@ export default function ReaderPage() {
               <>
                 <span className="sep" />
                 <ToolBtn on={tool === "select"} onClick={() => setTool("select")} label="Chọn chữ để tô sáng"><MousePointer2 size={18} /></ToolBtn>
-                <ToolBtn on={tool === "pen"} onClick={() => setTool("pen")} label="Bút viết tay"><PenLine size={18} /></ToolBtn>
-                <ToolBtn on={tool === "highlighter"} onClick={() => setTool("highlighter")} label="Bút dạ quang"><Highlighter size={18} /></ToolBtn>
-                <ToolBtn on={tool === "eraser"} onClick={() => setTool("eraser")} label="Tẩy"><Eraser size={18} /></ToolBtn>
-                <ToolBtn on={tool === "sticky"} onClick={() => setTool("sticky")} label="Ghi chú dán (chạm vào trang)"><StickyIcon size={18} /></ToolBtn>
-                <ToolBtn on={tool === "comment"} onClick={() => setTool("comment")} label="Bình luận (chạm vào trang)"><MessageSquare size={18} /></ToolBtn>
+                {!hidden("pen") && <ToolBtn on={tool === "pen"} onClick={() => setTool("pen")} label="Bút viết tay"><PenLine size={18} /></ToolBtn>}
+                {!hidden("highlighter") && <ToolBtn on={tool === "highlighter"} onClick={() => setTool("highlighter")} label="Bút dạ quang"><Highlighter size={18} /></ToolBtn>}
+                {!hidden("eraser") && <ToolBtn on={tool === "eraser"} onClick={() => setTool("eraser")} label="Tẩy"><Eraser size={18} /></ToolBtn>}
+                {!hidden("sticky") && <ToolBtn on={tool === "sticky"} onClick={() => setTool("sticky")} label="Ghi chú dán (chạm vào trang)"><StickyIcon size={18} /></ToolBtn>}
+                {!hidden("comment") && <ToolBtn on={tool === "comment"} onClick={() => setTool("comment")} label="Bình luận (chạm vào trang)"><MessageSquare size={18} /></ToolBtn>}
                 {(tool === "pen" || tool === "highlighter") && (
                   <>
                     <span className="sep" />
@@ -409,27 +412,31 @@ export default function ReaderPage() {
                     ))}
                     {tool === "pen" && (
                       <select className="select" style={{ width: 84, minHeight: 36, fontSize: 14 }} value={penSize} onChange={(e) => setPenSize(Number(e.target.value))} aria-label="Độ dày">
-                        <option value={1.6}>Mảnh</option><option value={2.6}>Vừa</option><option value={4.2}>Đậm</option>
+                        {PEN_SIZES.map((w, i) => <option key={i} value={w}>{["Mảnh", "Vừa", "Đậm"][i] ?? w}</option>)}
                       </select>
                     )}
                   </>
                 )}
+                {!hidden("undo") && <>
                 <span className="sep" />
                 <button className="btn icon small ghost" onClick={doUndo} disabled={!undo.current.length} aria-label="Hoàn tác"><Undo2 size={18} /></button>
                 <button className="btn icon small ghost" onClick={doRedo} disabled={!redo.current.length} aria-label="Làm lại"><Redo2 size={18} /></button>
+                </>}
+                {!hidden("zoom") && <>
                 <span className="sep" />
                 <button className="btn icon small ghost" onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)))} aria-label="Thu nhỏ"><ZoomOut size={18} /></button>
                 <span className="tiny" style={{ minWidth: 38, textAlign: "center" }}>{Math.round(zoom * 100)}%</span>
                 <button className="btn icon small ghost" onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))} aria-label="Phóng to"><ZoomIn size={18} /></button>
+                </>}
               </>
             )}
             <span className="sep" />
-            <button className={`btn icon small ${bookmarked ? "on" : "ghost"}`} onClick={toggleBookmark} aria-label="Dấu trang"><Bookmark size={18} /></button>
-            {canReflow && (
+            {!hidden("bookmark") && <button className={`btn icon small ${bookmarked ? "on" : "ghost"}`} onClick={toggleBookmark} aria-label="Dấu trang"><Bookmark size={18} /></button>}
+            {canReflow && !hidden("reflow") && (
               <button className={`btn icon small ${view === "reflow" ? "on" : "ghost"}`} onClick={() => setView(view === "page" ? "reflow" : "page")} title="Chế độ đọc (chữ dễ đọc, chỉnh cỡ chữ trong Cài đặt)" aria-label="Chế độ đọc"><BookOpenText size={18} /></button>
             )}
-            <button className={`btn icon small ${focus ? "on" : "ghost"}`} onClick={() => setFocus(!focus)} aria-label="Tập trung" title="Chế độ tập trung">{focus ? <Minimize2 size={18} /> : <Maximize2 size={18} />}</button>
-            <button className="btn small gold" onClick={() => askAI()} title="Hỏi AI Tutor về tài liệu này"><GraduationCap size={17} /> Hỏi AI</button>
+            {!hidden("focus") && <button className={`btn icon small ${focus ? "on" : "ghost"}`} onClick={() => setFocus(!focus)} aria-label="Tập trung" title="Chế độ tập trung">{focus ? <Minimize2 size={18} /> : <Maximize2 size={18} />}</button>}
+            {!hidden("ai") && <button className="btn small gold" onClick={() => askAI()} title="Hỏi AI Tutor về tài liệu này"><GraduationCap size={17} /> Hỏi AI</button>}
           </div>
         </div>
 

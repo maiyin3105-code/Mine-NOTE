@@ -1,15 +1,16 @@
 {
-  "name": "the-knowledge-desk",
+  "name": "mine-note",
   "version": "1.0.0",
   "private": true,
   "scripts": {
     "copy-pdf-worker": "node scripts/copy-pdf-worker.mjs",
-    "predev": "npm run copy-pdf-worker",
-    "prebuild": "npm run copy-pdf-worker",
+    "predev": "npm run copy-pdf-worker && npm run build-sw",
+    "prebuild": "npm run copy-pdf-worker && npm run build-sw",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build-sw": "node scripts/build-sw.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

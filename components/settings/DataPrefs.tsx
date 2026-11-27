@@ -60,40 +60,42 @@ export default function DataPrefs() {
   return (
     <div className="col" style={{ gap: "var(--gap)" }}>
       <section className="card pad-l">
-        <h2 style={{ marginBottom: 6 }}>Dữ liệu của bạn nằm ở đâu?</h2>
+        <h2 style={{ marginBottom: 6 }}>Dữ liệu của bạn</h2>
         <div className="notice" style={{ marginBottom: 6 }}>
           <HardDrive size={20} style={{ flexShrink: 0 }} />
           <div className="small">
-            Mọi thứ (tài liệu gốc, nét bút, ghi chú, sổ tay, flashcard, tiến độ và cài đặt giao diện) được lưu <b>ngay trên thiết bị này</b>, trong bộ nhớ của trình duyệt (IndexedDB).
-            Không có máy chủ hay dịch vụ đám mây nào lưu dữ liệu của bạn, nên không tốn phí và không ai khác xem được.
-            <br />Điều này cũng có nghĩa: dữ liệu trên iPad và trên máy tính là <b>riêng biệt</b>, và nếu xóa dữ liệu trang web trong Safari hoặc xóa ứng dụng khỏi Màn hình chính thì dữ liệu sẽ mất. Bộ nhớ trình duyệt <b>không phải vĩnh viễn</b>, nên hãy sao lưu định kỳ.
+            Mọi thứ chỉ lưu <b>trên iPad này</b>, không ai khác xem được.
+            Xóa dữ liệu Safari hoặc xóa app thì sẽ mất, nên <b>hãy sao lưu hằng tuần</b>.
+            <details style={{ marginTop: 4 }}><summary style={{ cursor: "pointer" }}>Chi tiết</summary>
+              Dữ liệu nằm trong bộ nhớ trình duyệt (IndexedDB): tài liệu gốc, nét bút, ghi chú, sổ tay, flashcard, tiến độ và cài đặt. Không có máy chủ hay đám mây nào lưu, nên miễn phí. iPad và máy tính có dữ liệu riêng; app cài từ Màn hình chính cũng tách riêng với tab Safari.
+            </details>
           </div>
         </div>
         <Row title="Dung lượng đã dùng" desc={counts ? `${counts.docs} tài liệu · ${counts.books} sổ tay (${counts.pages} trang) · ${counts.cards} flashcard` : ""}>
           {usage ? <span className="small">{fmtSize(usage.used)}{usage.quota ? ` / khoảng ${fmtSize(usage.quota)} cho phép` : ""}</span> : <span className="spinner" />}
         </Row>
-        <Row title="Lưu trữ bền vững" desc="Xin trình duyệt không tự xóa dữ liệu khi máy thiếu bộ nhớ. Thêm ứng dụng vào Màn hình chính giúp Safari giữ dữ liệu tốt hơn.">
+        <Row title="Lưu trữ bền vững" desc="Giúp Safari không tự xóa dữ liệu.">
           {usage?.persisted ? <span className="badge green"><ShieldCheck size={12} /> Đã bật</span> : <button className="btn small" onClick={async () => { const ok = await navigator.storage?.persist?.(); setUsage((u) => u && { ...u, persisted: !!ok }); if (!ok) setBmsg("Trình duyệt chưa cho phép. Hãy thêm MINE NOTE vào Màn hình chính rồi thử lại."); }}>Yêu cầu</button>}
         </Row>
       </section>
 
       <section id="backup" className="card pad-l">
         <h2 style={{ marginBottom: 6 }}>Sao lưu</h2>
-        <Row title="Lần sao lưu gần nhất" desc={daysSince === null ? "Chưa sao lưu lần nào." : daysSince === 0 ? "Hôm nay." : `${timeAgo(lastBackup!.value as number)}.`}>
+        <Row title="Lần sao lưu gần nhất" desc={daysSince === null ? "Chưa có." : daysSince === 0 ? "Hôm nay." : `${timeAgo(lastBackup!.value as number)}.`}>
           {daysSince === null || daysSince > 7 ? <span className="badge red"><AlertTriangle size={12} /> Nên sao lưu</span> : <span className="badge green"><CheckCircle2 size={12} /> Ổn</span>}
         </Row>
-        <Row title="Nhắc tôi sao lưu" desc="Hiện lời nhắc nhẹ ở Trang chủ khi đã lâu chưa sao lưu.">
+        <Row title="Nhắc tôi sao lưu">
           <select className="select" style={{ width: 170 }} value={s.backupReminderDays} onChange={(e) => update({ backupReminderDays: Number(e.target.value) })}>
             <option value={0}>Không nhắc</option><option value={3}>Sau 3 ngày</option><option value={7}>Sau 7 ngày</option><option value={14}>Sau 14 ngày</option><option value={30}>Sau 30 ngày</option>
           </select>
         </Row>
-        <Row title="Tạo bản sao lưu" desc="Gói mọi thứ, kể cả tệp gốc và nét bút, thành một tệp .json.">
+        <Row title="Tạo bản sao lưu" desc="Một tệp chứa mọi thứ.">
           <button className="btn primary" disabled={busy} onClick={make}>{busy ? <span className="spinner" /> : <Download size={16} />} Tạo bản sao lưu</button>
         </Row>
         {file && (
           <div className="notice gold" style={{ marginTop: 6 }}>
             <CheckCircle2 size={20} style={{ flexShrink: 0 }} />
-            <div className="grow small"><b>{file.name}</b> ({(file.size / 1024 / 1024).toFixed(1)} MB) đã sẵn sàng. Lưu nó vào Tệp / iCloud Drive:</div>
+            <div className="grow small"><b>{file.name}</b> ({(file.size / 1024 / 1024).toFixed(1)} MB) sẵn sàng.</div>
             <div className="row wrap" style={{ gap: 6 }}>
               <button className="btn small primary" onClick={async () => { if (!(await shareBackup(file))) { await downloadBackup(file); } setBmsg("Đã lưu bản sao lưu. Hãy kiểm tra trong ứng dụng Tệp."); }}><Share2 size={15} /> Lưu / Chia sẻ</button>
               <button className="btn small" onClick={async () => { await downloadBackup(file); setBmsg("Đã tải xuống. Trên iPad: mở thanh tải xuống (biểu tượng ↓) → tệp → Chia sẻ → Lưu vào Tệp."); }}><Download size={15} /> Tải xuống</button>
@@ -123,7 +125,7 @@ export default function DataPrefs() {
 
       <section className="card pad-l">
         <h2 style={{ marginBottom: 6 }}>Khôi phục</h2>
-        <Row title="Khôi phục từ bản sao lưu" desc="Bạn sẽ được xem trước nội dung tệp trước khi bất cứ thứ gì thay đổi.">
+        <Row title="Khôi phục từ bản sao lưu" desc="Xem trước rồi mới thay.">
           <button className="btn" onClick={() => restoreRef.current?.click()}><Upload size={16} /> Chọn tệp sao lưu…</button>
           <input ref={restoreRef} type="file" accept="application/json,.json" hidden onChange={async (e) => {
             const f = e.target.files?.[0];
@@ -134,21 +136,21 @@ export default function DataPrefs() {
           }} />
         </Row>
         {restoreErr && <div className="notice small" style={{ marginTop: 6, borderLeftColor: "#a35d44" }}><AlertTriangle size={18} /> {restoreErr} Dữ liệu hiện tại không bị thay đổi.</div>}
-        <Row title="Xóa toàn bộ dữ liệu" desc="Không thể hoàn tác. Hãy sao lưu trước.">
+        <Row title="Xóa toàn bộ dữ liệu" desc="Không thể hoàn tác.">
           <button className="btn danger" onClick={async () => { if (confirm("Xóa TẤT CẢ tài liệu, sổ tay, ghi chú và tiến độ trên thiết bị này?") && confirm("Chắc chắn chứ? Không thể hoàn tác.")) { await clearAll(); location.href = "/"; } }}><Trash2 size={16} /> Xóa tất cả</button>
         </Row>
       </section>
 
       <section className="card pad-l">
         <h2 style={{ marginBottom: 6 }}>Ứng dụng & dùng offline</h2>
-        <Row title="Cài như ứng dụng" desc={app?.standalone ? "MINE NOTE đang chạy như một ứng dụng riêng." : "Trong Safari: bấm nút Chia sẻ (ô vuông có mũi tên) → Thêm vào MH chính → Thêm. Sau đó mở MINE NOTE từ Màn hình chính."}>
+        <Row title="Cài như ứng dụng" desc={app?.standalone ? undefined : "Safari → Chia sẻ → Thêm vào MH chính."}>
           {app?.standalone ? <span className="badge green"><Smartphone size={12} /> Đã cài</span> : <span className="badge gold"><Smartphone size={12} /> Đang mở trong trình duyệt</span>}
         </Row>
-        <Row title="Sẵn sàng offline" desc={app?.sw ? `Đã lưu ${app.cachedPages} trang để mở khi không có mạng. Tài liệu, sổ tay, luyện tập dùng được offline; AI cần mạng.` : "Bộ nhớ offline sẽ được chuẩn bị sau lần mở đầu tiên có mạng."}>
+        <Row title="Sẵn sàng offline" desc={app?.sw ? `${app.cachedPages} trang mở được khi mất mạng. AI cần mạng.` : "Sẽ bật sau lần mở đầu có mạng."}>
           {app?.sw ? <span className="badge green"><WifiOff size={12} /> Đã bật{app.version ? ` · bản ${app.version}` : ""}</span> : <span className="badge">Chưa bật</span>}
           <button className="btn small" onClick={async () => { await warm(); setTimeout(refreshApp, 4000); setBmsg("Đang chuẩn bị các tài liệu và sổ tay để dùng offline…"); }}><RefreshCw size={14} /> Chuẩn bị lại</button>
         </Row>
-        <Row title="Kiểm tra bản cập nhật" desc="Ứng dụng tự kiểm tra mỗi khi bạn mở lại. Khi có bản mới, một thông báo nhỏ sẽ hiện ra để bạn chọn lúc cập nhật.">
+        <Row title="Kiểm tra bản cập nhật">
           <button className="btn small" onClick={async () => { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); setBmsg(r ? "Đã kiểm tra. Nếu có bản mới, thông báo cập nhật sẽ hiện ở cuối màn hình." : "Chưa bật chế độ ứng dụng (chỉ có trên bản đã deploy)."); }}><RefreshCw size={14} /> Kiểm tra</button>
         </Row>
       </section>

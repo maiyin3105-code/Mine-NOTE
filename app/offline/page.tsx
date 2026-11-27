@@ -28,10 +28,10 @@ export default function OfflinePage() {
   return (
     <div className="content" style={{ maxWidth: 760 }}>
       <div className="page-head"><div className="grow"><div className="eyebrow">Offline</div><h1>Bạn đang ngoại tuyến</h1>
-        <p className="lede">Trang này chưa từng được mở khi có mạng nên chưa có sẵn. Những mục dưới đây đã được lưu để dùng offline.</p></div></div>
+        <p className="lede">Trang này chưa có sẵn offline. Bạn vẫn mở được:</p></div></div>
       <div className="card pad-l">
         <div className="card-title"><WifiOff size={18} /> Mở được khi offline</div>
-        {docs.length + books.length === 0 && <p className="soft small">Chưa có mục nào. Khi có mạng, mở ứng dụng một lần để MINE NOTE tự chuẩn bị.</p>}
+        {docs.length + books.length === 0 && <p className="soft small">Chưa có. Mở app khi có mạng một lần nhé.</p>}
         {docs.map((d) => <Link key={d.id} href={`/documents/${d.id}`} className="list-row"><FileText size={16} /> {d.name}</Link>)}
         {books.map((b) => <Link key={b.id} href={`/books/${b.id}`} className="list-row"><BookOpen size={16} /> {b.title}</Link>)}
       </div>

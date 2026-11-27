@@ -32,10 +32,10 @@ export default function ExperiencePrefs() {
     <div className="col" style={{ gap: "var(--gap)" }}>
       <section className="card pad-l">
         <h2 style={{ marginBottom: 4 }}>Chuyển động & âm thanh</h2>
-        <Row title="Hiệu ứng chuyển động" desc="Tắt để giao diện đứng yên hoàn toàn (hữu ích khi tiết kiệm pin hoặc dễ chóng mặt).">
+        <Row title="Hiệu ứng chuyển động">
           <Toggle on={s.animations} onChange={(v) => update({ animations: v })} label="Hiệu ứng chuyển động" />
         </Row>
-        <Row title="Âm thanh nhỏ" desc="Tiếng chuông nhẹ khi trả lời đúng/sai, xong bài, đạt mục tiêu. Tắt theo mặc định.">
+        <Row title="Âm thanh nhỏ" desc="Tiếng chuông nhẹ khi làm bài.">
           <Toggle on={s.sounds} onChange={(v) => { update({ sounds: v }); if (v) playSound("correct", s.soundVolume); }} label="Âm thanh" />
         </Row>
         {s.sounds && (
@@ -46,12 +46,12 @@ export default function ExperiencePrefs() {
             </div>
           </Row>
         )}
-        <p className="tiny muted" style={{ marginBottom: 0 }}>Âm thanh được tạo ngay trên máy (không tải tệp nào). Nếu iPad đang bật chế độ im lặng, có thể sẽ không nghe thấy.</p>
+        <p className="tiny muted" style={{ marginBottom: 0 }}>Không nghe thấy khi iPad đang im lặng.</p>
       </section>
 
       <section className="card pad-l">
         <h2 style={{ marginBottom: 4 }}>Lời động viên</h2>
-        <p className="small soft" style={{ marginTop: 0 }}>Chọn khi nào muốn được động viên, và thêm câu của riêng bạn. Câu của bạn sẽ được xen kẽ với lời của bạn đồng hành.</p>
+        <p className="small soft" style={{ marginTop: 0 }}>Chọn lúc nào được động viên, thêm câu của riêng bạn.</p>
         <div className="field-title">Hiện lời nhắn khi</div>
         <div className="row wrap" style={{ gap: 6 }}>
           {events.map((e) => (
@@ -73,11 +73,11 @@ export default function ExperiencePrefs() {
 
       <section id="companions" className="card pad-l">
         <h2 style={{ marginBottom: 6 }}>Bạn đồng hành học tập</h2>
-        <p className="small muted" style={{ marginTop: 0 }}>Lời động viên nhỏ khi bạn trả lời đúng, sai, xong bài hoặc đạt mục tiêu. Hình minh họa là tranh gốc đơn giản, không phải ảnh thật. Bạn có thể tải ảnh của riêng mình cho từng ô. Tính năng này lấy cảm hứng từ sở thích cá nhân và không liên kết hay được bảo trợ bởi IVE hoặc Starship Entertainment.</p>
+        <p className="small muted" style={{ marginTop: 0 }}>Hình minh họa gốc, bạn có thể thay bằng ảnh riêng. Không liên kết với IVE hay Starship Entertainment.</p>
         <Row title="Bật bạn đồng hành"><Toggle on={s.companionsEnabled} onChange={(v) => update({ companionsEnabled: v })} label="Bật bạn đồng hành" /></Row>
         {s.companionsEnabled && (
           <>
-            <Row title="Tần suất xuất hiện" desc="Mục tiêu ngày, cột mốc và hoàn thành bài luôn được chúc mừng.">
+            <Row title="Tần suất xuất hiện">
               <select className="select" style={{ width: 180 }} value={s.companionFrequency} onChange={(e) => update({ companionFrequency: e.target.value as typeof s.companionFrequency })}>
                 <option value="always">Mọi lúc</option><option value="often">Thường xuyên</option><option value="sometimes">Thỉnh thoảng</option><option value="rarely">Hiếm khi</option>
               </select>

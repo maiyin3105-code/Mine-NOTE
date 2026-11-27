@@ -10,6 +10,8 @@ import {
 import { db, logActivity, uid } from "@/lib/db";
 import { getPdfjs, processDoc, runOcr } from "@/lib/docprocess";
 import type { DocPage, PageAnnotations, StickyNote, Stroke, TextMark } from "@/lib/types";
+import EraserOptions from "@/components/EraserOptions";
+import { ERASER_SIZES } from "@/components/InkLayer";
 import InkLayer, { type InkTool } from "@/components/InkLayer";
 import { usePageTitle, useFocusMode } from "@/components/AppShell";
 import { useSettings } from "@/lib/settings";
@@ -378,7 +380,7 @@ export default function ReaderPage() {
           {side === "notes" && (
             <div className="col">
               <div className="eyebrow">Đánh dấu & ghi chú</div>
-              {allNotes.length === 0 && <p className="small muted">Chưa có ghi chú nào. Chọn chữ để tô sáng, hoặc dùng công cụ ghi chú dán.</p>}
+              {allNotes.length === 0 && <p className="small muted">Chưa có ghi chú.</p>}
               {allNotes.map((n) => (
                 <button key={n.id} className="src-item" onClick={() => goTo(n.page)}>
                   <span style={{ width: 10, height: 10, borderRadius: 3, background: n.color, flexShrink: 0, marginTop: 4 }} />
@@ -403,6 +405,7 @@ export default function ReaderPage() {
                 {!hidden("eraser") && <ToolBtn on={tool === "eraser"} onClick={() => setTool("eraser")} label="Tẩy"><Eraser size={18} /></ToolBtn>}
                 {!hidden("sticky") && <ToolBtn on={tool === "sticky"} onClick={() => setTool("sticky")} label="Ghi chú dán (chạm vào trang)"><StickyIcon size={18} /></ToolBtn>}
                 {!hidden("comment") && <ToolBtn on={tool === "comment"} onClick={() => setTool("comment")} label="Bình luận (chạm vào trang)"><MessageSquare size={18} /></ToolBtn>}
+                {tool === "eraser" && <EraserOptions />}
                 {(tool === "pen" || tool === "highlighter") && (
                   <>
                     <span className="sep" />
@@ -591,6 +594,7 @@ interface PVProps {
 }
 
 function PageView(p: PVProps) {
+  const { settings: st } = useSettings();
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
@@ -677,6 +681,7 @@ function PageView(p: PVProps) {
         size={p.inkTool === "highlighter" ? 22 : p.penSize}
         penOnly={p.penOnly} onChange={p.onStrokes} scrollEl={p.scrollEl}
         tapMode={p.tool === "sticky" || p.tool === "comment"} onTap={p.onAddNote}
+        eraserRadius={ERASER_SIZES[st.eraserSize]?.r} eraserMode={st.eraserMode}
       />
 
       {p.tool === "eraser" && p.ann.marks.map((m) => m.rects[0] && (

@@ -55,7 +55,7 @@ export default function BooksPage() {
         <div className="grow">
           <div className="eyebrow">My Books</div>
           <h1>Sổ tay của tôi</h1>
-          <p className="lede">Sổ tay số của riêng bạn: gõ phím hoặc viết tay bằng Apple Pencil, với các mẫu trang nhẹ nhàng cho những buổi học dài.</p>
+          <p className="lede">Gõ phím hoặc viết tay bằng Apple Pencil.</p>
         </div>
         <div className="row">
           <button className="btn" onClick={() => setNewFolder(true)}><FolderPlus size={18} /> Thư mục</button>
@@ -81,7 +81,7 @@ export default function BooksPage() {
       </div>
 
       {books.length === 0 ? (
-        <Empty icon={<BookOpen size={34} />} title="Chưa có sổ tay nào" text="Tạo sổ tay đầu tiên cho một môn học, chọn bìa và mẫu trang bạn thích."
+        <Empty icon={<BookOpen size={34} />} title="Chưa có sổ tay nào" text="Mỗi môn một cuốn."
           action={<button className="btn primary" onClick={() => setCreating(true)}><Plus size={18} /> Tạo sổ tay</button>} />
       ) : list.length === 0 ? (
         <Empty title="Không tìm thấy sổ tay phù hợp" />

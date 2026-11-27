@@ -57,7 +57,7 @@ function Practice() {
         <div className="grow">
           <div className="eyebrow">Study & Practice Lab</div>
           <h1>Luyện tập</h1>
-          <p className="lede">Học chủ động: làm bài từ chính tài liệu của bạn, nhận giải thích cho từng câu, và ôn lại đúng lúc với lặp lại ngắt quãng.</p>
+          <p className="lede">Làm bài, xem giải thích, ôn đúng lúc.</p>
         </div>
       </div>
       <div className="tabs">
@@ -222,7 +222,7 @@ function QuizTab({ onRun }: { onRun: (q: Quiz) => void }) {
       </div>
       <div className="card pad-l">
         <div className="card-title"><ListChecks size={20} color="var(--slate)" /> Bài đã tạo</div>
-        {quizzes.length === 0 ? <p className="soft">Bài bạn tạo sẽ được lưu ở đây để làm lại bất cứ lúc nào, kể cả khi không có mạng.</p> : quizzes.map((q) => {
+        {quizzes.length === 0 ? <p className="soft">Bài bạn tạo sẽ nằm ở đây.</p> : quizzes.map((q) => {
           const best = results.filter((r) => r.quizId === q.id).sort((a, b) => b.score - a.score)[0];
           return (
             <div key={q.id} className="list-row">
@@ -250,11 +250,11 @@ function CardsTab({ onStudy }: { onStudy: (c: Flashcard[], t: string) => void })
   return (
     <>
       <div className="row between" style={{ marginBottom: 16 }}>
-        <p className="soft" style={{ margin: 0 }}>Mỗi thẻ được lên lịch ôn theo thuật toán lặp lại ngắt quãng (SM-2).</p>
+        <p className="soft" style={{ margin: 0 }}>Thẻ tự hẹn lịch ôn.</p>
         <button className="btn primary" onClick={() => setCreating(true)}><Plus size={17} /> Bộ thẻ mới</button>
       </div>
       {decks.length === 0 ? (
-        <Empty icon={<Layers size={32} />} title="Chưa có bộ flashcard" text="Tạo bộ thẻ cho thuật ngữ, định nghĩa, công thức. Có thể tự viết hoặc để AI tạo từ tài liệu." action={<button className="btn primary" onClick={() => setCreating(true)}><Plus size={17} /> Tạo bộ thẻ</button>} />
+        <Empty icon={<Layers size={32} />} title="Chưa có bộ flashcard" text="Tự viết hoặc để AI tạo." action={<button className="btn primary" onClick={() => setCreating(true)}><Plus size={17} /> Tạo bộ thẻ</button>} />
       ) : (
         <div className="grid g3">
           {decks.map((d) => {
@@ -382,12 +382,12 @@ function MistakesTab({ onRun }: { onRun: (q: Quiz) => void }) {
     db.quizzes.add(quiz);
     onRun(quiz);
   };
-  if (!wrong.length) return <Empty icon={<CheckCircle2 size={32} />} title="Không có câu sai nào cần ôn" text="Khi bạn trả lời sai, câu hỏi sẽ xuất hiện ở đây để làm lại cho đến khi đúng." />;
+  if (!wrong.length) return <Empty icon={<CheckCircle2 size={32} />} title="Không có câu sai nào cần ôn" text="Câu làm sai sẽ hiện ở đây." />;
   return (
     <div className="grid g2" style={{ alignItems: "start" }}>
       <div className="card pad-l">
         <div className="card-title"><RotateCcw size={20} color="var(--mocha)" /> {wrong.length} câu đang sai</div>
-        <p className="soft" style={{ marginTop: 0 }}>Làm lại để xóa khỏi danh sách. Không cần AI, dùng được khi không có mạng.</p>
+        <p className="soft" style={{ marginTop: 0 }}>Làm đúng để xóa khỏi danh sách.</p>
         <button className="btn primary" onClick={start} disabled={!items.length}><Play size={16} /> Làm lại các câu sai</button>
         <div className="divider" />
         {wrong.slice(0, 20).map((a) => (

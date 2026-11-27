@@ -48,7 +48,7 @@ export default function ProgressPage() {
         <div className="grow">
           <div className="eyebrow">My Progress</div>
           <h1>Tiến độ học tập</h1>
-          <p className="lede">Không phải cuộc đua. Đây là nơi nhìn lại mình đã đi được bao xa và nên ôn gì tiếp theo.</p>
+          <p className="lede">Nhìn lại chặng đường và chọn gì để ôn.</p>
         </div>
       </div>
 
@@ -65,7 +65,7 @@ export default function ProgressPage() {
           <div className="seg"><button className={range === 14 ? "on" : ""} onClick={() => setRange(14)}>14 ngày</button><button className={range === 30 ? "on" : ""} onClick={() => setRange(30)}>30 ngày</button></div>
         </div>
         <BarChart data={series} max={maxMin} goal={settings.dailyGoalMinutes} />
-        <p className="tiny muted" style={{ marginTop: 10 }}>Đường gạch: mục tiêu {settings.dailyGoalMinutes} phút/ngày. Chỉ tính thời gian bạn thực sự tương tác với ứng dụng.</p>
+        <p className="tiny muted" style={{ marginTop: 10 }}>Đường gạch: mục tiêu {settings.dailyGoalMinutes} phút/ngày.</p>
       </div>
 
       <div className="grid g2" style={{ alignItems: "start", marginBottom: 18 }}>
@@ -95,7 +95,7 @@ export default function ProgressPage() {
       <div className="grid g2" style={{ alignItems: "start", marginBottom: 18 }}>
         <div className="card pad-l">
           <div className="card-title"><CheckCircle2 size={18} color="#6f8a5f" /> Chủ đề đã nắm vững · {mastered.length}</div>
-          {mastered.length === 0 ? <p className="soft small">Trả lời đúng một khái niệm 3 lần liên tiếp để đánh dấu là đã nắm vững.</p> : (
+          {mastered.length === 0 ? <p className="soft small">Đúng 3 lần liên tiếp là nắm vững.</p> : (
             <div className="row wrap" style={{ gap: 6 }}>{mastered.map((m) => <span key={m.concept} className="badge green">{m.concept}</span>)}</div>
           )}
           {stats.length > 0 && (

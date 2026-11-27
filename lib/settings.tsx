@@ -55,6 +55,8 @@ export interface Settings {
   penColors: string[];
   penWidths: number[]; // thin / medium / thick
   highlightColors: string[];
+  eraserSize: number; // index into ERASER_SIZES
+  eraserMode: "partial" | "stroke";
   // --- workspace ---
   density: "compact" | "comfortable" | "spacious";
   hiddenNav: string[];
@@ -106,6 +108,8 @@ export const defaultSettings: Settings = {
   penColors: ["#2f201b", "#526b79", "#a35d44", "#4d6340", "#805b45", "#c5a66d"],
   penWidths: [1.6, 2.6, 4.5],
   highlightColors: ["#f2d675", "#bfe0b5", "#f5b8a8", "#b7d3e6", "#e4c8f0"],
+  eraserSize: 1,
+  eraserMode: "partial",
   density: "comfortable",
   hiddenNav: [],
   sidebarTagline: true,

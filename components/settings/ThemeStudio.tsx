@@ -58,7 +58,7 @@ export default function ThemeStudio() {
       <div className="studio-head">
         <div className="grow">
           <h2 style={{ margin: "2px 0 4px" }}>Theme Studio</h2>
-          <p className="small soft" style={{ margin: 0 }}>Chọn chủ đề, chỉnh màu và kiểu chữ, xem trước ngay bên cạnh rồi bấm Áp dụng.</p>
+          <p className="small soft" style={{ margin: 0 }}>Chọn, xem trước, rồi Áp dụng.</p>
         </div>
       </div>
 
@@ -95,7 +95,7 @@ export default function ThemeStudio() {
 
           {section === "colors" && (
             <div>
-              <p className="small soft" style={{ marginTop: 0 }}>Bắt đầu từ chủ đề <b>{presetOf(draft.themeId).name}</b>. Chạm vào ô màu để đổi; “Gốc” trả về màu của chủ đề.</p>
+              <p className="small soft" style={{ marginTop: 0 }}>Chạm ô màu để đổi. “Gốc” để trả lại.</p>
               {PALETTE_FIELDS.map((f) => {
                 const changed = f.key === "paper" ? !!draft.paperColor : (draft.custom as Palette)[f.key] !== undefined;
                 return (
@@ -104,7 +104,7 @@ export default function ThemeStudio() {
                   </Row>
                 );
               })}
-              <Row title="Tự giữ chữ dễ đọc" desc="Tự chỉnh nhẹ màu chữ khi màu bạn chọn quá nhạt so với nền (chuẩn WCAG).">
+              <Row title="Tự giữ chữ dễ đọc" desc="Tự làm đậm chữ khi màu quá nhạt.">
                 <Toggle on={draft.autoContrast} onChange={(v) => set({ autoContrast: v })} label="Tự giữ chữ dễ đọc" />
               </Row>
               <div className="contrast-list">
@@ -120,8 +120,8 @@ export default function ThemeStudio() {
                 <div className="notice gold small" style={{ marginTop: 10 }}>
                   <AlertTriangle size={18} style={{ flexShrink: 0 }} />
                   <div className="grow">{draft.autoContrast
-                    ? "Một vài màu hơi nhạt. Ứng dụng đang tự đậm chữ lên để vẫn dễ đọc (xem bên phải)."
-                    : "Một vài màu khó đọc. Bật “Tự giữ chữ dễ đọc” hoặc bấm nút bên cạnh để sửa màu."}</div>
+                    ? "Màu hơi nhạt, app đang tự làm đậm chữ."
+                    : "Màu khó đọc. Bấm Sửa màu."}</div>
                   {!draft.autoContrast && (
                     <button className="btn small" onClick={() => { const f = fixContrast(pal); set({ custom: { ...draft.custom, ink: f.ink, inkSoft: f.inkSoft, accent: f.accent } }); }}>Sửa màu</button>
                   )}
@@ -156,11 +156,11 @@ export default function ThemeStudio() {
                   </button>
                 ))}
               </div>
-              <Row title="Cỡ giao diện" desc="Phóng to/thu nhỏ toàn bộ nút và chữ.">
+              <Row title="Cỡ giao diện">
                 <Seg value={String(draft.uiScale)} onChange={(v) => set({ uiScale: Number(v) })} options={[{ value: "0.92", label: "Nhỏ" }, { value: "1", label: "Vừa" }, { value: "1.08", label: "Lớn" }, { value: "1.16", label: "Rất lớn" }]} />
               </Row>
               <Row title="Cỡ chữ đọc"><Slider label="Cỡ chữ đọc" value={draft.readingFont} min={14} max={28} step={1} onChange={(v) => set({ readingFont: v })} fmt={(v) => `${v}px`} /></Row>
-              <Row title="Độ đậm chữ đọc" desc="Đậm hơn giúp dễ đọc trên nền sáng chói.">
+              <Row title="Độ đậm chữ đọc">
                 <Slider label="Độ đậm" value={draft.readWeight} min={300} max={600} step={50} onChange={(v) => set({ readWeight: v })} fmt={(v) => ({ 300: "Mảnh", 350: "Nhẹ", 400: "Thường", 450: "Vừa", 500: "Đậm vừa", 550: "Đậm", 600: "Rất đậm" } as Record<number, string>)[v] ?? String(v)} />
               </Row>
               <Row title="Khoảng cách dòng"><Slider label="Khoảng cách dòng" value={draft.lineHeight} min={1.3} max={2.2} step={0.05} onChange={(v) => set({ lineHeight: v })} fmt={(v) => v.toFixed(2)} /></Row>
@@ -170,10 +170,10 @@ export default function ThemeStudio() {
 
           {section === "reading" && (
             <div>
-              <Row title="Độ rộng dòng chữ" desc="Dòng 60–75 ký tự là dễ đọc nhất."><Slider label="Độ rộng" value={draft.readingWidthPx} min={520} max={1000} step={20} onChange={(v) => set({ readingWidthPx: v })} fmt={(v) => `${v}px`} /></Row>
+              <Row title="Độ rộng dòng chữ"><Slider label="Độ rộng" value={draft.readingWidthPx} min={520} max={1000} step={20} onChange={(v) => set({ readingWidthPx: v })} fmt={(v) => `${v}px`} /></Row>
               <Row title="Lề trang"><Slider label="Lề trang" value={draft.readingMargin} min={12} max={80} step={2} onChange={(v) => set({ readingMargin: v })} fmt={(v) => `${v}px`} /></Row>
               <Row title="Căn chữ"><Seg value={draft.textAlign} onChange={(v) => set({ textAlign: v })} options={[{ value: "left", label: "Trái" }, { value: "justify", label: "Đều hai bên" }]} /></Row>
-              <Row title="Nền khi đọc" desc="Dùng cho chế độ đọc chữ của tài liệu." stack>
+              <Row title="Nền khi đọc" stack>
                 <div className="row wrap" style={{ gap: 8 }}>
                   {READING_BGS.map((b) => (
                     <button key={b.id} className={`bg-chip ${draft.readingBg === b.id ? "on" : ""}`} onClick={() => set({ readingBg: b.id })}>
@@ -182,7 +182,7 @@ export default function ThemeStudio() {
                   ))}
                 </div>
               </Row>
-              <Row title="Tự vào chế độ tập trung" desc="Ẩn menu khi mở tài liệu để đọc không bị phân tâm.">
+              <Row title="Tự vào chế độ tập trung" desc="Ẩn menu khi đọc.">
                 <Toggle on={draft.autoFocusReader} onChange={(v) => set({ autoFocusReader: v })} label="Tự vào chế độ tập trung" />
               </Row>
             </div>

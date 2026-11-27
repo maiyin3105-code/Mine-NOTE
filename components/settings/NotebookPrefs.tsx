@@ -35,7 +35,7 @@ export default function NotebookPrefs() {
     <div className="col" style={{ gap: "var(--gap)" }}>
       <section className="card pad-l">
         <h2 style={{ marginBottom: 4 }}>Bìa & mẫu trang mặc định</h2>
-        <p className="small soft" style={{ marginTop: 0 }}>Dùng khi bạn tạo sổ tay mới. Sổ tay đã có vẫn giữ nguyên.</p>
+        <p className="small soft" style={{ marginTop: 0 }}>Cho sổ tay mới.</p>
         <div className="row wrap" style={{ gap: 18, alignItems: "flex-start" }}>
           <div style={{ width: 120 }}><Cover nb={{ title: "Sổ tay mới", cover: s.defaultCover }} /></div>
           <div className="grow col" style={{ gap: 10, minWidth: 240 }}>
@@ -63,7 +63,6 @@ export default function NotebookPrefs() {
 
       <section className="card pad-l">
         <h2 style={{ marginBottom: 4 }}>Màu giấy</h2>
-        <p className="small soft" style={{ marginTop: 0 }}>Nền trang sổ tay. Nên chọn màu sáng để nét bút luôn rõ.</p>
         <div className="row wrap" style={{ gap: 8 }}>
           {PAPERS.map((p) => (
             <button key={p.name} className={`bg-chip ${s.paperColor === p.id ? "on" : ""}`} onClick={() => update({ paperColor: p.id })}><span style={{ background: p.color }} />{p.name}</button>
@@ -74,7 +73,6 @@ export default function NotebookPrefs() {
 
       <section className="card pad-l">
         <h2 style={{ marginBottom: 4 }}>Bút & bút dạ quang</h2>
-        <p className="small soft" style={{ marginTop: 0 }}>Bảng màu này xuất hiện trên thanh công cụ khi viết trong sổ tay và trên tài liệu.</p>
         <div className="field-title">Màu bút ({s.penColors.length})</div>
         <div className="row wrap" style={{ gap: 12 }}>
           {s.penColors.map((c, i) => <ColorField key={i} label={`Màu bút ${i + 1}`} value={c} onChange={(v) => setArr("penColors", i, v)} />)}
@@ -91,7 +89,7 @@ export default function NotebookPrefs() {
         <div className="row wrap" style={{ gap: 12 }}>
           {s.highlightColors.map((c, i) => <ColorField key={i} label={`Màu dạ quang ${i + 1}`} value={c} onChange={(v) => setArr("highlightColors", i, v)} />)}
         </div>
-        <Row title="Chỉ dùng bút để viết" desc="Bật: Apple Pencil viết, ngón tay cuộn trang (chống chạm nhầm lòng bàn tay). Tắt: ngón tay cũng vẽ được.">
+        <Row title="Chỉ dùng bút để viết" desc="Ngón tay để cuộn trang.">
           <Toggle on={s.penOnly} onChange={(v) => update({ penOnly: v })} label="Chỉ dùng bút" />
         </Row>
         <div className="row" style={{ marginTop: 10 }}>

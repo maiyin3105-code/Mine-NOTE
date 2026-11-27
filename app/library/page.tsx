@@ -57,7 +57,7 @@ export default function LibraryPage() {
         <div className="grow">
           <div className="eyebrow">Smart Library</div>
           <h1>Thư viện tri thức</h1>
-          <p className="lede">Mọi thứ bạn đã học ở một nơi: tài liệu gốc, sổ tay, tóm tắt AI, sơ đồ tư duy, công thức và flashcard. Tìm một lần, thấy tất cả.</p>
+          <p className="lede">Mọi thứ bạn đã học, ở một nơi.</p>
         </div>
       </div>
 
@@ -199,7 +199,7 @@ function Generator() {
       <div className="card pad-l row wrap" style={{ gap: 18 }}>
         <div className="grow">
           <div className="card-title" style={{ marginBottom: 4 }}><Sparkles size={20} color="var(--gold)" /> Biến tài liệu thành tài liệu học</div>
-          <p className="soft" style={{ margin: 0 }}>Tóm tắt chương, khái niệm chính, định nghĩa, bảng so sánh, công thức, sơ đồ tư duy, đề cương ôn thi… Không bao giờ ghi đè lên ghi chú gốc của bạn.</p>
+          <p className="soft" style={{ margin: 0 }}>Tóm tắt, sơ đồ tư duy, đề cương ôn thi…</p>
         </div>
         <button className="btn gold" onClick={() => setOpen(true)}><Sparkles size={17} /> Bắt đầu</button>
       </div>

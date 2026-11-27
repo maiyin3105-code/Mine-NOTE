@@ -14,8 +14,8 @@ export default function StudyPrefs() {
     <div className="col" style={{ gap: "var(--gap)" }}>
       <section className="card pad-l">
         <h2 style={{ marginBottom: 6 }}>Cá nhân</h2>
-        <Row title="Tên hiển thị" desc="Dùng trong lời chào ở Trang chủ."><input className="input" style={{ width: 240 }} value={s.name} onChange={(e) => update({ name: e.target.value })} placeholder="Tên của bạn" /></Row>
-        <Row title="Mục tiêu học mỗi ngày" desc="Nhẹ nhàng thôi — đây là gợi ý, không phải áp lực.">
+        <Row title="Tên hiển thị"><input className="input" style={{ width: 240 }} value={s.name} onChange={(e) => update({ name: e.target.value })} placeholder="Tên của bạn" /></Row>
+        <Row title="Mục tiêu học mỗi ngày">
           <select className="select" style={{ width: 160 }} value={s.dailyGoalMinutes} onChange={(e) => update({ dailyGoalMinutes: Number(e.target.value) })}>
             {[15, 30, 45, 60, 90, 120, 180].map((m) => <option key={m} value={m}>{m} phút</option>)}
           </select>
@@ -23,8 +23,8 @@ export default function StudyPrefs() {
       </section>
 
       <section id="ai" className="card pad-l" >
-        <h2 style={{ marginBottom: 6 }}>AI Tutor (tùy chọn, có phí theo lượng dùng)</h2>
-        <p className="small soft" style={{ marginTop: 0 }}>Mọi tính năng khác của MINE NOTE đều miễn phí và chạy không cần AI. Chỉ AI Tutor, tóm tắt và tạo quiz bằng AI cần khóa API trả phí của Anthropic.</p>
+        <h2 style={{ marginBottom: 6 }}>AI Tutor (tùy chọn, có phí)</h2>
+        <p className="small soft" style={{ marginTop: 0 }}>Phần còn lại của app miễn phí, không cần AI.</p>
         <Row title="Trạng thái">
           {ai === null ? <span className="spinner" /> : ai.configured
             ? <span className="badge green"><CheckCircle2 size={12} /> Đã bật · {ai.model}</span>

@@ -17,8 +17,7 @@ export default function AiBanner() {
     <div className="notice warn" style={{ marginBottom: 16 }}>
       <KeyRound size={20} style={{ flexShrink: 0 }} />
       <div>
-        <b>AI chưa được bật.</b> Các tính năng AI cần một khóa API Anthropic đặt trên máy chủ (không bao giờ nằm trong ứng dụng trên iPad).
-        Mọi tính năng khác vẫn dùng bình thường. <Link href="/settings?tab=ai" style={{ color: "var(--mocha)", fontWeight: 600 }}>Xem cách cài đặt →</Link>
+        <b>AI chưa được bật.</b> <Link href="/settings?tab=study" style={{ color: "var(--mocha)", fontWeight: 600 }}>Cách bật →</Link>
       </div>
     </div>
   );

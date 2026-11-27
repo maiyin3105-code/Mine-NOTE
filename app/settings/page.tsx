@@ -24,7 +24,8 @@ export default function SettingsPage() {
   useEffect(() => {
     const q = new URLSearchParams(location.search).get("tab");
     const h = location.hash.slice(1);
-    const t = (q ?? LEGACY[h] ?? h) as TabId;
+    const raw = q ?? h;
+    const t = (LEGACY[raw] ?? raw) as TabId;
     if (TABS.some((x) => x.id === t)) setTab(t);
   }, []);
   const go = (t: TabId) => { setTab(t); history.replaceState(null, "", `/settings?tab=${t}`); window.scrollTo({ top: 0 }); };
@@ -35,7 +36,7 @@ export default function SettingsPage() {
         <div className="grow">
           <div className="eyebrow">My Space — Make it yours</div>
           <h1>Không gian của tôi</h1>
-          <p className="lede" style={{ marginBottom: 0 }}>MINE NOTE không cần giống nhau với mọi người. Chỉnh màu, chữ, bố cục và cách học cho hợp với bạn. Mọi thay đổi được lưu trên thiết bị này.</p>
+          <p className="lede" style={{ marginBottom: 0 }}>Chỉnh MINE NOTE theo ý bạn.</p>
         </div>
       </div>
       <nav className="set-tabs" aria-label="Mục cài đặt">

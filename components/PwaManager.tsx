@@ -60,7 +60,7 @@ export default function PwaManager() {
       {offline && !hideOffline && (
         <div className="pwa-banner offline no-print" role="status">
           <WifiOff size={18} />
-          <span className="grow">Đang ngoại tuyến. Tài liệu, sổ tay và luyện tập vẫn dùng được; AI cần có mạng.</span>
+          <span className="grow">Đang offline. AI tạm nghỉ, mọi thứ khác vẫn dùng được.</span>
           <button className="btn icon small ghost" onClick={() => setHideOffline(true)} aria-label="Ẩn"><X size={16} /></button>
         </div>
       )}

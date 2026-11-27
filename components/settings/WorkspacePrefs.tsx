@@ -33,14 +33,13 @@ export default function WorkspacePrefs() {
     <div className="col" style={{ gap: "var(--gap)" }}>
       <section className="card pad-l">
         <h2 style={{ marginBottom: 4 }}>Bố cục</h2>
-        <Row title="Mật độ hiển thị" desc="Gọn: thấy nhiều nội dung hơn. Thoáng: nhiều khoảng trắng, dễ chạm.">
+        <Row title="Mật độ hiển thị">
           <Seg value={s.density} onChange={(v) => update({ density: v })} options={[{ value: "compact", label: "Gọn" }, { value: "comfortable", label: "Vừa" }, { value: "spacious", label: "Thoáng" }]} />
         </Row>
       </section>
 
       <section className="card pad-l">
         <h2 style={{ marginBottom: 4 }}>Thanh bên (menu)</h2>
-        <p className="small soft" style={{ marginTop: 0 }}>Ẩn những mục bạn ít dùng. Trang chủ và Cài đặt luôn hiển thị.</p>
         {NAV_ITEMS.map((n) => (
           <Row key={n.href} title={n.label}><Toggle on={!s.hiddenNav.includes(n.href)} onChange={() => toggleIn("hiddenNav", n.href)} label={`Hiện ${n.label}`} /></Row>
         ))}
@@ -50,7 +49,7 @@ export default function WorkspacePrefs() {
 
       <section className="card pad-l">
         <h2 style={{ marginBottom: 4 }}>Trang chủ</h2>
-        <p className="small soft" style={{ marginTop: 0 }}>Chọn mục muốn thấy, sắp xếp thứ tự bằng mũi tên và chọn cột (cột chính rộng, cột phụ hẹp).</p>
+        <p className="small soft" style={{ marginTop: 0 }}>Bật/tắt, sắp xếp, chọn cột.</p>
         {dash.map((w, i) => (
           <div key={w.id} className={`widget-row ${w.visible ? "" : "off"}`}>
             <button className="btn icon small ghost" onClick={() => patch(i, { visible: !w.visible })} aria-label={w.visible ? "Ẩn" : "Hiện"} title={w.visible ? "Đang hiện" : "Đang ẩn"}>{w.visible ? <Eye size={17} /> : <EyeOff size={17} />}</button>
@@ -77,7 +76,7 @@ export default function WorkspacePrefs() {
             <button key={id} className={`chip ${s.hiddenNotebookTools.includes(id) ? "" : "on"}`} onClick={() => toggleIn("hiddenNotebookTools", id)} aria-pressed={!s.hiddenNotebookTools.includes(id)}>{label}</button>
           ))}
         </div>
-        <p className="tiny muted" style={{ marginBottom: 0 }}>Mục được tô đậm là đang hiện. Chạm để ẩn hoặc hiện.</p>
+        <p className="tiny muted" style={{ marginBottom: 0 }}>Tô đậm = đang hiện.</p>
       </section>
     </div>
   );

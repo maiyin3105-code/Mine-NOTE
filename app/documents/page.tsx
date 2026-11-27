@@ -78,7 +78,7 @@ export default function DocumentsPage() {
         <div className="grow">
           <div className="eyebrow">My Documents</div>
           <h1>Tài liệu của tôi</h1>
-          <p className="lede">Giáo trình, slide, bài đọc và ảnh chụp bài giảng. Mở ra để đọc, tô sáng và viết ghi chú bằng Apple Pencil.</p>
+          <p className="lede">Đọc, tô sáng và ghi chú bằng Apple Pencil.</p>
         </div>
         <div className="row">
           <button className="btn" onClick={() => setNewFolder(true)}><FolderPlus size={18} /> Thư mục</button>
@@ -137,7 +137,7 @@ export default function DocumentsPage() {
         <Empty
           icon={<FileText size={34} />}
           title="Thư viện còn trống"
-          text="Tải lên PDF, Word (.docx), PowerPoint (.pptx), ảnh chụp hoặc tệp .txt. Mọi thứ được lưu ngay trên iPad của bạn."
+          text="PDF, Word, PowerPoint, ảnh hoặc .txt."
           action={<button className="btn primary" onClick={() => input.current?.click()}><Upload size={18} /> Tải tài liệu đầu tiên</button>}
         />
       ) : list.length === 0 ? (

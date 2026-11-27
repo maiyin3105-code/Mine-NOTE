@@ -44,7 +44,7 @@ export default function FlashcardStudy({ cards, title, onExit }: { cards: Flashc
       <div className="q-card card pad-l fade-in" style={{ textAlign: "center" }}>
         <div className="eyebrow">Hoàn thành</div>
         <h2 style={{ margin: "8px 0" }}>Bạn đã ôn xong {stats.total} lượt thẻ!</h2>
-        <p className="soft" style={{ fontFamily: "var(--font-read)" }}>Các thẻ sẽ xuất hiện lại đúng lúc bạn sắp quên — đó là sức mạnh của lặp lại ngắt quãng.</p>
+        <p className="soft" style={{ fontFamily: "var(--font-read)" }}>Thẻ sẽ quay lại đúng lúc bạn sắp quên.</p>
         <button className="btn primary" onClick={onExit}>Xong</button>
       </div>
     );

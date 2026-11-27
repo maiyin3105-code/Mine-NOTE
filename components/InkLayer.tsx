@@ -19,6 +19,53 @@ interface Props {
   /** Called for a tap in "none" mode, with normalised coordinates (used for sticky notes). */
   onTap?: (x: number, y: number) => void;
   tapMode?: boolean;
+  /** Eraser radius, relative to page width (default 0.012). */
+  eraserRadius?: number;
+  /** "partial": erase only where the eraser passes (like a real eraser). "stroke": remove whole strokes. */
+  eraserMode?: "partial" | "stroke";
+}
+
+export const ERASER_SIZES = [{ label: "Nhỏ", r: 0.006 }, { label: "Vừa", r: 0.012 }, { label: "To", r: 0.026 }];
+
+/** Inserts points so that no gap between neighbours is larger than `step`. */
+function densify(pts: InkPoint[], step: number): InkPoint[] {
+  const out: InkPoint[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const b = pts[i];
+    if (i > 0) {
+      const a = pts[i - 1];
+      const d = Math.hypot(b.x - a.x, b.y - a.y);
+      const n = Math.floor(d / step);
+      for (let k = 1; k <= n; k++) {
+        const t = k / (n + 1);
+        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, p: a.p + (b.p - a.p) * t });
+      }
+    }
+    out.push(b);
+  }
+  return out;
+}
+
+/** Cuts away the parts of a stroke inside the eraser circle; returns the remaining pieces. */
+function cutStroke(s: Stroke, c: InkPoint, r: number): Stroke[] | null {
+  const reach = r + s.width / 2000;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const q of s.points) { if (q.x < minX) minX = q.x; if (q.x > maxX) maxX = q.x; if (q.y < minY) minY = q.y; if (q.y > maxY) maxY = q.y; }
+  if (c.x < minX - reach || c.x > maxX + reach || c.y < minY - reach || c.y > maxY + reach) return null; // not touched
+  const pts = densify(s.points, Math.max(0.0015, r / 3));
+  if (!pts.some((q) => Math.hypot(q.x - c.x, q.y - c.y) < reach)) return null;
+  const pieces: Stroke[] = [];
+  let run: InkPoint[] = [];
+  const flush = () => {
+    if (run.length >= 2) pieces.push({ ...s, id: uid(), points: run });
+    run = [];
+  };
+  for (const q of pts) {
+    if (Math.hypot(q.x - c.x, q.y - c.y) < reach) flush();
+    else run.push(q);
+  }
+  flush();
+  return pieces;
 }
 
 const MAX_AREA = 12_000_000; // keep under iPad Safari canvas limits
@@ -71,11 +118,11 @@ export function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, W: number) 
   ctx.restore();
 }
 
-export default function InkLayer({ width, height, strokes, tool, color, size, penOnly, onChange, scrollEl, onTap, tapMode }: Props) {
+export default function InkLayer({ width, height, strokes, tool, color, size, penOnly, onChange, scrollEl, onTap, tapMode, eraserRadius = 0.012, eraserMode = "partial" }: Props) {
   const baseRef = useRef<HTMLCanvasElement>(null);
   const liveRef = useRef<HTMLCanvasElement>(null);
   const cur = useRef<Stroke | null>(null);
-  const erasing = useRef<{ list: Stroke[]; changed: boolean } | null>(null);
+  const erasing = useRef<{ list: Stroke[]; changed: boolean; last: InkPoint | null } | null>(null);
   const fingerScroll = useRef<{ x: number; y: number; id: number } | null>(null);
   const strokesRef = useRef(strokes);
   strokesRef.current = strokes;
@@ -115,24 +162,70 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
     drawStroke(ctx, cur.current, width);
   };
 
-  const eraseAt = (pt: InkPoint) => {
-    if (!erasing.current) return;
-    const r = 0.014;
-    const before = erasing.current.list.length;
-    erasing.current.list = erasing.current.list.filter(
-      (s) => !s.points.some((q) => Math.abs(q.x - pt.x) < r + s.width / 2000 && Math.abs(q.y - pt.y) < r + s.width / 2000),
-    );
-    if (erasing.current.list.length !== before) {
-      erasing.current.changed = true;
-      // live preview of erase
-      const c = baseRef.current!;
-      const k = c.width / width;
-      const ctx = c.getContext("2d")!;
-      ctx.setTransform(k, 0, 0, k, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-      for (const s of erasing.current.list.filter((s) => s.tool === "highlighter")) drawStroke(ctx, s, width);
-      for (const s of erasing.current.list.filter((s) => s.tool !== "highlighter")) drawStroke(ctx, s, width);
+  const redrawBase = (list: Stroke[]) => {
+    const c = baseRef.current!;
+    const k = c.width / width;
+    const ctx = c.getContext("2d")!;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    for (const s of list.filter((s) => s.tool === "highlighter")) drawStroke(ctx, s, width);
+    for (const s of list.filter((s) => s.tool !== "highlighter")) drawStroke(ctx, s, width);
+  };
+
+  /** Shows the eraser as a soft circle so you can see what will be erased. */
+  const drawEraserCursor = (pt: InkPoint | null) => {
+    const c = liveRef.current;
+    if (!c) return;
+    const k = c.width / width;
+    const ctx = c.getContext("2d")!;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    if (!pt) return;
+    ctx.beginPath();
+    ctx.arc(pt.x * width, pt.y * width, Math.max(4, eraserRadius * width), 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,255,255,.45)";
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(82,107,121,.85)";
+    ctx.stroke();
+  };
+
+  const eraseOne = (pt: InkPoint) => {
+    const e = erasing.current!;
+    if (eraserMode === "stroke") {
+      const reachOf = (s: Stroke) => eraserRadius + s.width / 2000;
+      const before = e.list.length;
+      e.list = e.list.filter((s) => !densify(s.points, 0.003).some((q) => Math.hypot(q.x - pt.x, q.y - pt.y) < reachOf(s)));
+      if (e.list.length !== before) e.changed = true;
+      return;
     }
+    const next: Stroke[] = [];
+    let changed = false;
+    for (const s of e.list) {
+      const cut = cutStroke(s, pt, eraserRadius);
+      if (cut === null) next.push(s);
+      else { changed = true; next.push(...cut); }
+    }
+    if (changed) { e.list = next; e.changed = true; }
+  };
+
+  const eraseAt = (pt: InkPoint) => {
+    const e = erasing.current;
+    if (!e) return;
+    const before = e.list;
+    // Fill the gap between two pointer events so fast swipes erase continuously.
+    if (e.last) {
+      const d = Math.hypot(pt.x - e.last.x, pt.y - e.last.y);
+      const n = Math.floor(d / (eraserRadius * 0.6));
+      for (let i = 1; i <= n; i++) {
+        const t = i / (n + 1);
+        eraseOne({ x: e.last.x + (pt.x - e.last.x) * t, y: e.last.y + (pt.y - e.last.y) * t, p: 0 });
+      }
+    }
+    eraseOne(pt);
+    e.last = pt;
+    if (e.list !== before) redrawBase(e.list);
+    drawEraserCursor(pt);
   };
 
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -146,7 +239,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
     e.currentTarget.setPointerCapture(e.pointerId);
     e.preventDefault();
     if (tool === "eraser") {
-      erasing.current = { list: [...strokesRef.current], changed: false };
+      erasing.current = { list: [...strokesRef.current], changed: false, last: null };
       eraseAt(pt);
       return;
     }
@@ -182,8 +275,12 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
   const onUp = () => {
     fingerScroll.current = null;
     if (erasing.current) {
-      if (erasing.current.changed) onChange(erasing.current.list);
+      if (erasing.current.changed) {
+        // round to keep storage small
+        onChange(erasing.current.list.map((st) => ({ ...st, points: st.points.map((p) => ({ x: +p.x.toFixed(4), y: +p.y.toFixed(4), p: +p.p.toFixed(2) })) })));
+      }
       erasing.current = null;
+      drawEraserCursor(null);
       return;
     }
     const s = cur.current;

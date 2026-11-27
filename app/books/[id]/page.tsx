@@ -19,6 +19,8 @@ import {
 import { db } from "@/lib/db";
 import { addPage, duplicatePage, renumber, TEMPLATES, PAPER_W } from "@/lib/notebooks";
 import type { NotebookPage, Stroke, TemplateKind } from "@/lib/types";
+import EraserOptions from "@/components/EraserOptions";
+import { ERASER_SIZES } from "@/components/InkLayer";
 import InkLayer, { type InkTool } from "@/components/InkLayer";
 import { usePageTitle, useFocusMode } from "@/components/AppShell";
 import { useSettings } from "@/lib/settings";
@@ -314,8 +316,9 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
               <button className={`btn icon small ${tool === "pen" ? "on" : "ghost"}`} onClick={() => setTool("pen")} aria-label="Bút"><PenLine size={18} /></button>
               <button className={`btn icon small ${tool === "highlighter" ? "on" : "ghost"}`} onClick={() => setTool("highlighter")} aria-label="Dạ quang"><Highlighter size={18} /></button>
               <button className={`btn icon small ${tool === "eraser" ? "on" : "ghost"}`} onClick={() => setTool("eraser")} aria-label="Tẩy"><Eraser size={18} /></button>
-              <span className="sep" />
-              {(tool === "highlighter" ? HL_COLORS : PEN_COLORS).map((c) => (
+              {tool === "eraser" && <EraserOptions />}
+              {tool !== "eraser" && <span className="sep" />}
+              {tool !== "eraser" && (tool === "highlighter" ? HL_COLORS : PEN_COLORS).map((c) => (
                 <button key={c} className={`swatch ${(tool === "highlighter" ? hl : color) === c ? "on" : ""}`} style={{ background: c }} onClick={() => (tool === "highlighter" ? setHl(c) : setColor(c))} aria-label="Màu bút" />
               ))}
               {tool === "pen" && (
@@ -358,7 +361,8 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
             <InkLayer
               width={PAPER_W * k} height={H * k} strokes={strokes} tool={mode === "write" ? tool : "none"}
               color={tool === "highlighter" ? hl : color} size={tool === "highlighter" ? 20 : size}
-              penOnly={settings.penOnly} onChange={setInk} scrollEl={() => document.getElementById("nb-main")}
+              penOnly={settings.penOnly} onChange={setInk}
+              eraserRadius={ERASER_SIZES[settings.eraserSize]?.r} eraserMode={settings.eraserMode} scrollEl={() => document.getElementById("nb-main")}
             />
           </div>
         </div>
@@ -366,7 +370,7 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
           <button className="btn small" onClick={() => { const h = minH + 560; setMinH(h); queue({ height: h }); }}><Rows3 size={16} /> Thêm chỗ viết</button>
           <button className="btn small" onClick={onNewPage}><Plus size={16} /> Trang mới</button>
         </div>
-        {mode === "write" && settings.penOnly && <p className="tiny muted" style={{ marginTop: 10 }}>Chế độ chỉ bút: Apple Pencil để viết, ngón tay để cuộn. Đổi trong Cài đặt.</p>}
+        {mode === "write" && settings.penOnly && <p className="tiny muted" style={{ marginTop: 10 }}>Bút để viết, ngón tay để cuộn.</p>}
       </div>
     </div>
   );

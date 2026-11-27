@@ -84,7 +84,7 @@ export default function Home() {
             <div className="card-title">Tiếp tục học</div>
             {!cont ? (
               <div className="row wrap" style={{ gap: 12 }}>
-                <p className="soft grow" style={{ margin: 0, fontFamily: "var(--font-read)" }}>Bắt đầu bằng việc tải lên một tài liệu môn học, hoặc tạo sổ tay đầu tiên.</p>
+                <p className="soft grow" style={{ margin: 0, fontFamily: "var(--font-read)" }}>Bắt đầu bằng một tài liệu hoặc sổ tay.</p>
                 <Link href="/documents" className="btn primary"><Upload size={17} /> Tải tài liệu</Link>
                 <Link href="/books" className="btn"><Plus size={17} /> Sổ tay mới</Link>
               </div>
@@ -118,7 +118,7 @@ export default function Home() {
               <input className="input grow" value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="VD: Giải thích WACC thật dễ hiểu…" />
               <button className="btn primary" type="submit"><ArrowRight size={18} /></button>
             </form>
-            <p className="tiny muted" style={{ marginBottom: 0 }}>AI trả lời dựa trên tài liệu và sổ tay bạn chọn, có trích dẫn trang.</p>
+            
           </div>
     ),
     docs: (
@@ -229,7 +229,7 @@ export default function Home() {
         <div className="grow">
           <div className="eyebrow">{now ? now.toLocaleDateString("vi-VN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : " "}</div>
           <h1 style={{ fontSize: "2.6rem" }}>{now ? greeting(now.getHours()) : "Xin chào"}{settings.name ? `, ${settings.name}` : ""}.</h1>
-          <p className="lede">A little space to learn big things. {todaySec >= goal && goal > 0 ? "Bạn đã đạt mục tiêu hôm nay rồi!" : "Hôm nay mình học một chút thôi cũng được."}</p>
+          <p className="lede">{todaySec >= goal && goal > 0 ? "Đã đạt mục tiêu hôm nay!" : "Học một chút mỗi ngày."}</p>
         </div>
         {comp && (
           <Link href="/settings?tab=experience" className="row" style={{ gap: 10 }} title="Bạn đồng hành học tập">
@@ -242,7 +242,7 @@ export default function Home() {
       {needBackup && (
         <div className="notice gold" style={{ marginBottom: "var(--gap)" }}>
           <ShieldCheck size={20} style={{ flexShrink: 0 }} />
-          <div className="grow small">{backupInfo?.last ? `Đã ${Math.floor((Date.now() - backupInfo.last) / 86400000)} ngày chưa sao lưu.` : "Bạn chưa sao lưu lần nào."} Dữ liệu chỉ nằm trên thiết bị này, một bản sao lưu nhỏ sẽ giữ an toàn cho ghi chép của bạn.</div>
+          <div className="grow small">{backupInfo?.last ? `${Math.floor((Date.now() - backupInfo.last) / 86400000)} ngày chưa sao lưu.` : "Bạn chưa sao lưu lần nào."}</div>
           <Link href="/settings?tab=data" className="btn small primary">Sao lưu</Link>
           <button className="btn small ghost" onClick={() => db.kv.put({ key: "backup-snooze", value: Date.now() })}>Để sau</button>
         </div>

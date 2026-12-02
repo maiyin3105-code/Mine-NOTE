@@ -260,6 +260,9 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
     onUpdate: ({ editor }) => queue({ content: editor.getJSON(), text: editor.getText({ blockSeparator: "\n" }) }),
   });
 
+  // In handwriting mode the typed text must not react to a resting palm (keyboard, selection).
+  useEffect(() => { editor?.setEditable(mode === "type", false); }, [editor, mode]);
+
   // measure stage & content
   useEffect(() => {
     const el = document.getElementById("nb-main");

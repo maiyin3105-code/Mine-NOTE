@@ -614,7 +614,14 @@ function PageView(p: PVProps) {
 
   // render PDF page
   useEffect(() => {
-    if (p.docType !== "pdf" || !p.pdf || !visible) return;
+    if (p.docType !== "pdf" || !p.pdf) return;
+    if (!visible) {
+      // free memory for pages far away (iPad Safari slows down with many big canvases)
+      const c = canvasRef.current;
+      if (c && c.width) { c.width = 0; c.height = 0; }
+      if (textRef.current) textRef.current.innerHTML = "";
+      return;
+    }
     let cancelled = false;
     let task: { cancel: () => void; promise: Promise<unknown> } | null = null;
     const t = setTimeout(async () => {
@@ -682,6 +689,7 @@ function PageView(p: PVProps) {
         penOnly={p.penOnly} onChange={p.onStrokes} scrollEl={p.scrollEl}
         tapMode={p.tool === "sticky" || p.tool === "comment"} onTap={p.onAddNote}
         eraserRadius={ERASER_SIZES[st.eraserSize]?.r} eraserMode={st.eraserMode}
+        visible={visible}
       />
 
       {p.tool === "eraser" && p.ann.marks.map((m) => m.rects[0] && (

@@ -600,7 +600,15 @@ h1, h2, h3, h4, .stat .n, .card-title, .prose { font-variant-numeric: lining-num
 @media (display-mode: standalone) {
   .topbar { padding-top: calc(10px + env(safe-area-inset-top)); }
   .sidebar { padding-top: calc(22px + env(safe-area-inset-top)); }
+  .reader, .nb-wrap, .chat-wrap { height: calc(100dvh - 60px - env(safe-area-inset-top)); }
 }
+
+/* ---------- Handwriting ---------- */
+body.inking .page-box, body.inking .nb-paper, body.inking .reader-pages, body.inking .nb-stage {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+body.inking .page-box *, body.inking .nb-paper * { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none; }
+.ink canvas { -webkit-tap-highlight-color: transparent; }
 
 /* ---------- Settings / My Space ---------- */
 .set-tabs { display: flex; flex-wrap: wrap; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 18px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }

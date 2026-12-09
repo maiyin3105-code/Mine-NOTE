@@ -1,22 +1,25 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
-  MousePointer2, PenLine, Highlighter, Eraser, StickyNote as StickyIcon, MessageSquare, Undo2, Redo2,
+  MousePointer2, FilePlus, StickyNote as StickyIcon, MessageSquare, Undo2, Redo2,
   ZoomIn, ZoomOut, Bookmark, BookmarkCheck, Search, List, PanelLeft, Maximize2, Minimize2, BookOpenText,
   ScanText, GraduationCap, ChevronUp, ChevronDown, Trash2, Underline, Copy, Download, AlertCircle, X,
 } from "lucide-react";
 import { db, logActivity, uid } from "@/lib/db";
 import { getPdfjs, processDoc, runOcr } from "@/lib/docprocess";
-import type { DocPage, PageAnnotations, StickyNote, Stroke, TextMark } from "@/lib/types";
-import EraserOptions from "@/components/EraserOptions";
-import { ERASER_SIZES } from "@/components/InkLayer";
+import { INSERT_PAGE_BASE } from "@/lib/types";
+import type { DocPage, InsertedPage, PageAnnotations, PenKind, StickyNote, Stroke, TemplateKind, TextMark } from "@/lib/types";
+import { ERASER_SIZES, isPen } from "@/components/InkLayer";
 import InkLayer, { type InkTool } from "@/components/InkLayer";
+import InkToolbar, { inkProps, useBrushes } from "@/components/InkToolbar";
+import PaperBg, { TemplateGrid } from "@/components/PaperBg";
+import { Modal } from "@/components/ui";
 import { usePageTitle, useFocusMode } from "@/components/AppShell";
 import { useSettings } from "@/lib/settings";
 
-type Tool = "select" | "pen" | "highlighter" | "eraser" | "sticky" | "comment";
+type Tool = "select" | PenKind | "eraser" | "lasso" | "sticky" | "comment";
 type PDFDoc = Awaited<ReturnType<Awaited<ReturnType<typeof getPdfjs>>["getDocument"]>["promise"]>;
 
 const NOTE_COLORS = ["#f6e3a6", "#f3c9b8", "#cfe1c6", "#c9dbe8"];
@@ -34,14 +37,12 @@ export default function ReaderPage() {
 
   const [anns, setAnns] = useState<Record<number, PageAnnotations>>({});
   const [annLoaded, setAnnLoaded] = useState(false);
-  const PEN_COLORS = settings.penColors;
   const HL_COLORS = settings.highlightColors;
-  const PEN_SIZES = settings.penWidths;
   const hidden = (t: string) => settings.hiddenReaderTools.includes(t);
   const [tool, setTool] = useState<Tool>("select");
-  const [penColor, setPenColor] = useState(PEN_COLORS[0]);
-  const [hlColor, setHlColor] = useState(HL_COLORS[0]);
-  const [penSize, setPenSize] = useState(PEN_SIZES[1] ?? 2.6);
+  const brushes = useBrushes();
+  const [inserting, setInserting] = useState(false);
+  const [insertWhere, setInsertWhere] = useState<"after" | "start" | "end">("after");
   useEffect(() => { if (settings.autoFocusReader) setFocus(true); return () => setFocus(false); }, [settings.autoFocusReader, setFocus]);
   const [zoom, setZoom] = useState(1);
   const [view, setView] = useState<"page" | "reflow">("page");
@@ -164,7 +165,7 @@ export default function ReaderPage() {
   }, [curPage]);
 
   const goTo = useCallback((p: number, smooth = true) => {
-    const el = mainRef.current?.querySelector<HTMLElement>(`[data-page="${p}"]`);
+    const el = mainRef.current?.querySelector<HTMLElement>(`[data-page="${p}"],[data-vpage="${p}"]`);
     if (el && mainRef.current) {
       mainRef.current.scrollTo({ top: el.offsetTop - 12, behavior: smooth ? "smooth" : "auto" });
       setFlash(p);
@@ -298,8 +299,62 @@ export default function ReaderPage() {
   const toggleBookmark = () => db.documents.update(doc.id, {
     bookmarks: bookmarked ? doc.bookmarks.filter((b) => b !== curPage) : [...doc.bookmarks, curPage].sort((a, b) => a - b),
   });
-  const inkTool: InkTool = tool === "pen" || tool === "highlighter" || tool === "eraser" ? tool : "none";
+  const inkTool: InkTool = isPen(tool) || tool === "eraser" || tool === "lasso" ? tool : "none";
+  const ink = inkProps(inkTool, brushes);
+  const inserts = doc.inserts ?? [];
+  const addInsert = async (template: TemplateKind) => {
+    setInserting(false);
+    const after = insertWhere === "after" ? curPage : insertWhere === "end" ? pageCount - 1 : -1;
+    const slot = Math.max(INSERT_PAGE_BASE - 1, ...inserts.map((x) => x.slot)) + 1;
+    const ins: InsertedPage = { id: uid(), after, template, slot, createdAt: Date.now() };
+    await db.documents.update(doc.id, { inserts: [...inserts, ins] });
+    setTimeout(() => goTo(slot), 150);
+  };
+  const removeInsert = async (ins: InsertedPage) => {
+    if (!confirm("Xóa trang ghi chú này cùng mọi nét viết trên đó?")) return;
+    await db.documents.update(doc.id, { inserts: inserts.filter((x) => x.id !== ins.id) });
+    await db.annotations.delete(`${doc.id}:${ins.slot}`);
+    setAnns((prev) => { const n = { ...prev }; delete n[ins.slot]; return n; });
+  };
+  const notesAfter = (i: number) => inserts.filter((x) => x.after === i).sort((a, b) => a.createdAt - b.createdAt);
   const canReflow = pages.some((p) => p.text.trim());
+
+  const pageHandlers = (i: number) => ({
+    onStrokes: (s: Stroke[]) => commit(i, (a) => ({ ...a, strokes: s })),
+    onAddNote: (x: number, y: number) => {
+      const n: StickyNote = { id: uid(), x, y, text: "", color: tool === "comment" ? "#c9dbe8" : NOTE_COLORS[0], kind: tool === "comment" ? "comment" : "sticky", open: true, createdAt: Date.now() };
+      commit(i, (a) => ({ ...a, notes: [...a.notes, n] }));
+      setOpenNote(n.id);
+      setTool("select");
+    },
+    onNote: (nid: string, patch: Partial<StickyNote>) => commit(i, (a) => ({ ...a, notes: a.notes.map((n) => (n.id === nid ? { ...n, ...patch } : n)) }), false),
+    onDeleteNote: (nid: string) => commit(i, (a) => ({ ...a, notes: a.notes.filter((n) => n.id !== nid) })),
+    onDeleteMark: (mid: string) => commit(i, (a) => ({ ...a, marks: a.marks.filter((m) => m.id !== mid) })),
+  });
+  const renderNote = (ins: InsertedPage) => (
+    <PageView
+      key={ins.id}
+      index={ins.slot}
+      template={ins.template}
+      lineGap={settings.lineGap}
+      onRemove={() => removeInsert(ins)}
+      W={W}
+      ratio={ratios[Math.max(0, ins.after)] ?? (doc.type === "pdf" ? 1.294 : 1131 / 800)}
+      docType="note"
+      pdf={null}
+      imgUrl={null}
+      ann={anns[ins.slot] ?? emptyAnn(id, ins.slot)}
+      inkTool={inkTool}
+      tool={tool}
+      ink={ink}
+      penOnly={settings.penOnly}
+      scrollEl={() => mainRef.current}
+      flash={flash === ins.slot}
+      openNote={openNote}
+      setOpenNote={setOpenNote}
+      {...pageHandlers(ins.slot)}
+    />
+  );
 
   if (doc.status !== "ready") {
     return (
@@ -384,7 +439,7 @@ export default function ReaderPage() {
               {allNotes.map((n) => (
                 <button key={n.id} className="src-item" onClick={() => goTo(n.page)}>
                   <span style={{ width: 10, height: 10, borderRadius: 3, background: n.color, flexShrink: 0, marginTop: 4 }} />
-                  <span><b>Tr. {n.page + 1} · {n.kind}</b><br />{n.text.slice(0, 120)}</span>
+                  <span><b>{n.page >= INSERT_PAGE_BASE ? "Trang ghi chú" : `Tr. ${n.page + 1}`} · {n.kind}</b><br />{n.text.slice(0, 120)}</span>
                 </button>
               ))}
             </div>
@@ -400,26 +455,11 @@ export default function ReaderPage() {
               <>
                 <span className="sep" />
                 <ToolBtn on={tool === "select"} onClick={() => setTool("select")} label="Chọn chữ để tô sáng"><MousePointer2 size={18} /></ToolBtn>
-                {!hidden("pen") && <ToolBtn on={tool === "pen"} onClick={() => setTool("pen")} label="Bút viết tay"><PenLine size={18} /></ToolBtn>}
-                {!hidden("highlighter") && <ToolBtn on={tool === "highlighter"} onClick={() => setTool("highlighter")} label="Bút dạ quang"><Highlighter size={18} /></ToolBtn>}
-                {!hidden("eraser") && <ToolBtn on={tool === "eraser"} onClick={() => setTool("eraser")} label="Tẩy"><Eraser size={18} /></ToolBtn>}
+                <InkToolbar tool={inkTool} setTool={(t) => setTool(t === "none" ? "select" : t)} brushes={brushes} hide={hidden} />
+                <span className="sep" />
                 {!hidden("sticky") && <ToolBtn on={tool === "sticky"} onClick={() => setTool("sticky")} label="Ghi chú dán (chạm vào trang)"><StickyIcon size={18} /></ToolBtn>}
                 {!hidden("comment") && <ToolBtn on={tool === "comment"} onClick={() => setTool("comment")} label="Bình luận (chạm vào trang)"><MessageSquare size={18} /></ToolBtn>}
-                {tool === "eraser" && <EraserOptions />}
-                {(tool === "pen" || tool === "highlighter") && (
-                  <>
-                    <span className="sep" />
-                    {(tool === "pen" ? PEN_COLORS : HL_COLORS).map((c) => (
-                      <button key={c} className={`swatch ${(tool === "pen" ? penColor : hlColor) === c ? "on" : ""}`} style={{ background: c }}
-                        onClick={() => (tool === "pen" ? setPenColor(c) : setHlColor(c))} aria-label={`Màu ${c}`} />
-                    ))}
-                    {tool === "pen" && (
-                      <select className="select" style={{ width: 84, minHeight: 36, fontSize: 14 }} value={penSize} onChange={(e) => setPenSize(Number(e.target.value))} aria-label="Độ dày">
-                        {PEN_SIZES.map((w, i) => <option key={i} value={w}>{["Mảnh", "Vừa", "Đậm"][i] ?? w}</option>)}
-                      </select>
-                    )}
-                  </>
-                )}
+                <ToolBtn on={inserting} onClick={() => setInserting(true)} label="Thêm trang ghi chú (kẻ ngang, ô vuông, chấm…)"><FilePlus size={18} /></ToolBtn>
                 {!hidden("undo") && <>
                 <span className="sep" />
                 <button className="btn icon small ghost" onClick={doUndo} disabled={!undo.current.length} aria-label="Hoàn tác"><Undo2 size={18} /></button>
@@ -475,9 +515,10 @@ export default function ReaderPage() {
           </div>
         ) : (
           <div className="reader-pages">
+            {notesAfter(-1).map((ins) => renderNote(ins))}
             {Array.from({ length: pageCount }).map((_, i) => (
+              <Fragment key={i}>
               <PageView
-                key={i}
                 index={i}
                 W={W}
                 ratio={ratios[i] ?? (doc.type === "pdf" ? 1.294 : 1131 / 800)}
@@ -488,25 +529,16 @@ export default function ReaderPage() {
                 ann={anns[i] ?? emptyAnn(id, i)}
                 inkTool={inkTool}
                 tool={tool}
-                penColor={penColor}
-                hlColor={hlColor}
-                penSize={penSize}
+                ink={ink}
                 penOnly={settings.penOnly}
                 scrollEl={() => mainRef.current}
                 flash={flash === i}
                 openNote={openNote}
                 setOpenNote={setOpenNote}
-                onStrokes={(s) => commit(i, (a) => ({ ...a, strokes: s }))}
-                onAddNote={(x, y) => {
-                  const n: StickyNote = { id: uid(), x, y, text: "", color: tool === "comment" ? "#c9dbe8" : NOTE_COLORS[0], kind: tool === "comment" ? "comment" : "sticky", open: true, createdAt: Date.now() };
-                  commit(i, (a) => ({ ...a, notes: [...a.notes, n] }));
-                  setOpenNote(n.id);
-                  setTool("select");
-                }}
-                onNote={(nid, patch) => commit(i, (a) => ({ ...a, notes: a.notes.map((n) => (n.id === nid ? { ...n, ...patch } : n)) }), false)}
-                onDeleteNote={(nid) => commit(i, (a) => ({ ...a, notes: a.notes.filter((n) => n.id !== nid) }))}
-                onDeleteMark={(mid) => commit(i, (a) => ({ ...a, marks: a.marks.filter((m) => m.id !== mid) }))}
+                {...pageHandlers(i)}
               />
+              {notesAfter(i).map((ins) => renderNote(ins))}
+              </Fragment>
             ))}
           </div>
         )}
@@ -519,6 +551,16 @@ export default function ReaderPage() {
           </div>
         </div>
       </div>
+
+      <Modal open={inserting} onClose={() => setInserting(false)} title="Thêm trang ghi chú" actions={<button className="btn" onClick={() => setInserting(false)}>Hủy</button>}>
+        <div className="seg" style={{ marginBottom: 14 }}>
+          <button className={insertWhere === "after" ? "on" : ""} onClick={() => setInsertWhere("after")}>Sau trang {curPage + 1}</button>
+          <button className={insertWhere === "start" ? "on" : ""} onClick={() => setInsertWhere("start")}>Đầu tài liệu</button>
+          <button className={insertWhere === "end" ? "on" : ""} onClick={() => setInsertWhere("end")}>Cuối tài liệu</button>
+        </div>
+        <TemplateGrid onPick={addInsert} />
+        <p className="tiny muted" style={{ marginBottom: 0 }}>Khoảng cách dòng kẻ chỉnh trong Sổ tay hoặc Cài đặt → Sổ tay & bút. Tệp gốc không bị thay đổi.</p>
+      </Modal>
 
       {sel && tool === "select" && (
         <div className="sel-pop" style={{ left: sel.x, top: sel.y, transform: "translateX(-50%)" }} onMouseDown={(e) => e.preventDefault()}>
@@ -587,7 +629,9 @@ function mergeRects(rects: TextMark["rects"]) {
 // ------------------------------------------------------------------
 interface PVProps {
   index: number; W: number; ratio: number; docType: string; pdf: PDFDoc | null; page?: DocPage; imgUrl: string | null;
-  ann: PageAnnotations; inkTool: InkTool; tool: Tool; penColor: string; hlColor: string; penSize: number; penOnly: boolean;
+  ann: PageAnnotations; inkTool: InkTool; tool: Tool; ink: { color: string; size: number; opacity: number }; penOnly: boolean;
+  /** Set for an inserted note page. */
+  template?: TemplateKind; lineGap?: number; onRemove?: () => void;
   scrollEl: () => HTMLElement | null; flash: boolean; openNote: string | null; setOpenNote: (id: string | null) => void;
   onStrokes: (s: Stroke[]) => void; onAddNote: (x: number, y: number) => void;
   onNote: (id: string, patch: Partial<StickyNote>) => void; onDeleteNote: (id: string) => void; onDeleteMark: (id: string) => void;
@@ -662,8 +706,16 @@ function PageView(p: PVProps) {
 
   const k = p.W / 800;
   return (
-    <div ref={boxRef} className="page-box" data-page={p.index}
+    <div ref={boxRef} className="page-box" data-page={p.template ? undefined : p.index} data-vpage={p.template ? p.index : undefined}
       style={{ width: p.W, height: H, outline: p.flash ? "3px solid var(--gold)" : undefined, transition: "outline .3s" }}>
+      {p.template && (
+        <div style={{ position: "absolute", top: 0, left: 0, width: 800, height: H / k, transform: `scale(${k})`, transformOrigin: "0 0", pointerEvents: "none" }}>
+          <PaperBg kind={p.template} h={H / k} gap={p.lineGap} />
+        </div>
+      )}
+      {p.template && p.onRemove && (
+        <button className="btn icon small ghost no-print" style={{ position: "absolute", top: 6, right: 6, zIndex: 8 }} onClick={p.onRemove} aria-label="Xóa trang ghi chú" title="Xóa trang ghi chú"><Trash2 size={15} /></button>
+      )}
       {p.docType === "pdf" && <canvas ref={canvasRef} className="pdf" />}
       {p.docType === "pdf" && <div ref={textRef} className="textLayer" style={{ pointerEvents: p.tool === "select" ? "auto" : "none" }} />}
       {p.docType === "image" && p.imgUrl && <img src={p.imgUrl} alt="" style={{ width: "100%", height: "100%", display: "block", objectFit: "contain" }} draggable={false} />}
@@ -684,8 +736,7 @@ function PageView(p: PVProps) {
 
       <InkLayer
         width={p.W} height={H} strokes={p.ann.strokes} tool={p.inkTool}
-        color={p.inkTool === "highlighter" ? p.hlColor : p.penColor}
-        size={p.inkTool === "highlighter" ? 22 : p.penSize}
+        color={p.ink.color} size={p.ink.size} opacity={p.ink.opacity}
         penOnly={p.penOnly} onChange={p.onStrokes} scrollEl={p.scrollEl}
         tapMode={p.tool === "sticky" || p.tool === "comment"} onTap={p.onAddNote}
         eraserRadius={ERASER_SIZES[st.eraserSize]?.r} eraserMode={st.eraserMode}
@@ -718,7 +769,7 @@ function PageView(p: PVProps) {
           )}
         </div>
       ))}
-      <div className="page-num">{p.index + 1}</div>
+      <div className="page-num">{p.template ? "Ghi chú" : p.index + 1}</div>
     </div>
   );
 }

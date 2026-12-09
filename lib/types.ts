@@ -38,7 +38,21 @@ export interface DocRecord {
   outline?: OutlineItem[];
   ocrState?: "none" | "needed" | "done" | "partial";
   textChars?: number;
+  /** Note pages (blank, lined, grid…) inserted between the file's own pages. */
+  inserts?: InsertedPage[];
 }
+
+export interface InsertedPage {
+  id: string;
+  /** Shown after this original page index (-1 = before the first page). */
+  after: number;
+  template: TemplateKind;
+  /** Annotation slot used for this page (>= INSERT_PAGE_BASE so it never clashes with real pages). */
+  slot: number;
+  createdAt: number;
+}
+
+export const INSERT_PAGE_BASE = 100000;
 
 export interface StoredFile {
   id: string; // = doc id
@@ -61,11 +75,16 @@ export interface InkPoint {
   p: number; // pressure 0..1
 }
 
+/** pen = bút bi, fountain = bút mực, pencil = bút chì, marker = bút lông, highlighter = bút dạ quang. */
+export type PenKind = "pen" | "fountain" | "pencil" | "marker" | "highlighter";
+
 export interface Stroke {
   id: string;
-  tool: "pen" | "highlighter";
+  tool: PenKind;
   color: string;
   width: number; // relative to page width, x1000
+  /** 0..1, missing = 1 (highlighter: missing = default highlighter strength). */
+  opacity?: number;
   points: InkPoint[];
 }
 

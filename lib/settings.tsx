@@ -1,7 +1,7 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { db } from "./db";
-import type { ExplainLevel, TemplateKind } from "./types";
+import type { ExplainLevel, PenKind, TemplateKind } from "./types";
 import type { Palette } from "./theme";
 import type { CompanionEvent } from "./companions";
 import { applyAppearance } from "./appearance";
@@ -21,7 +21,7 @@ export const DASH_WIDGETS: Record<DashWidgetId, string> = {
 };
 
 export const READER_TOOLS: Record<string, string> = {
-  pen: "Bút viết tay", highlighter: "Bút dạ quang", eraser: "Tẩy", sticky: "Ghi chú dán", comment: "Bình luận",
+  pen: "Bút viết tay (bi, mực, chì, lông)", highlighter: "Bút dạ quang", eraser: "Tẩy", sticky: "Ghi chú dán", comment: "Bình luận",
   undo: "Hoàn tác / làm lại", zoom: "Phóng to / thu nhỏ", bookmark: "Đánh dấu trang", reflow: "Chế độ đọc chữ", focus: "Toàn màn hình", ai: "Hỏi AI",
 };
 export const NOTEBOOK_TOOLS: Record<string, string> = {
@@ -57,6 +57,10 @@ export interface Settings {
   highlightColors: string[];
   eraserSize: number; // index into ERASER_SIZES
   eraserMode: "partial" | "stroke";
+  /** Distance between ruled lines / grid squares on note paper, in px of an 800px-wide page. */
+  lineGap: number;
+  /** Last colour, size and opacity chosen for each kind of pen. */
+  brushes: Partial<Record<PenKind, { color: string; size: number; opacity: number }>>;
   // --- workspace ---
   density: "compact" | "comfortable" | "spacious";
   hiddenNav: string[];
@@ -110,6 +114,8 @@ export const defaultSettings: Settings = {
   highlightColors: ["#f2d675", "#bfe0b5", "#f5b8a8", "#b7d3e6", "#e4c8f0"],
   eraserSize: 1,
   eraserMode: "partial",
+  lineGap: 24,
+  brushes: {},
   density: "comfortable",
   hiddenNav: [],
   sidebarTagline: true,

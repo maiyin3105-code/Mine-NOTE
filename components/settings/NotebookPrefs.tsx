@@ -4,7 +4,8 @@ import { useSettings, defaultSettings } from "@/lib/settings";
 import { COVERS, TEMPLATES } from "@/lib/notebooks";
 import { Cover } from "@/components/shared";
 import { Toggle } from "@/components/ui";
-import { Row, Slider, ColorField } from "./Row";
+import { Row, ColorField } from "./Row";
+import { LINE_GAPS, tplBg } from "@/components/PaperBg";
 
 const PAPERS: { id: string; name: string; color: string }[] = [
   { id: "", name: "Theo chủ đề", color: "var(--paper)" },
@@ -17,14 +18,6 @@ const PAPERS: { id: string; name: string; color: string }[] = [
   { id: "#f2f2f0", name: "Xám", color: "#f2f2f0" },
 ];
 
-const tplBg: Record<string, string> = {
-  blank: "none",
-  lined: "repeating-linear-gradient(transparent 0 9px, rgba(82,107,121,.25) 9px 10px)",
-  dotted: "radial-gradient(rgba(82,107,121,.4) 1px, transparent 1.2px) 0 0 / 10px 10px",
-  grid: "linear-gradient(rgba(82,107,121,.18) 1px, transparent 1px) 0 0 / 10px 10px, linear-gradient(90deg, rgba(82,107,121,.18) 1px, transparent 1px) 0 0 / 10px 10px",
-  cornell: "linear-gradient(90deg, transparent 32%, rgba(128,91,69,.35) 32%, rgba(128,91,69,.35) 33%, transparent 33%), linear-gradient(transparent 78%, rgba(128,91,69,.35) 78%, rgba(128,91,69,.35) 80%, transparent 80%)",
-  study: "linear-gradient(90deg, transparent 12%, rgba(163,93,68,.3) 12%, rgba(163,93,68,.3) 13%, transparent 13%), repeating-linear-gradient(transparent 0 9px, rgba(82,107,121,.2) 9px 10px)",
-};
 
 export default function NotebookPrefs() {
   const { settings: s, update } = useSettings();
@@ -62,6 +55,14 @@ export default function NotebookPrefs() {
       </section>
 
       <section className="card pad-l">
+        <h2 style={{ marginBottom: 4 }}>Khoảng cách dòng kẻ</h2>
+        <p className="small soft" style={{ marginTop: 0 }}>Cho trang kẻ ngang, chấm, ô vuông (cả trang ghi chú chèn vào tài liệu).</p>
+        <div className="seg">
+          {LINE_GAPS.map((g) => <button key={g.v} className={s.lineGap === g.v ? "on" : ""} onClick={() => update({ lineGap: g.v })}>{g.label}</button>)}
+        </div>
+      </section>
+
+      <section className="card pad-l">
         <h2 style={{ marginBottom: 4 }}>Màu giấy</h2>
         <div className="row wrap" style={{ gap: 8 }}>
           {PAPERS.map((p) => (
@@ -77,14 +78,7 @@ export default function NotebookPrefs() {
         <div className="row wrap" style={{ gap: 12 }}>
           {s.penColors.map((c, i) => <ColorField key={i} label={`Màu bút ${i + 1}`} value={c} onChange={(v) => setArr("penColors", i, v)} />)}
         </div>
-        <div className="field-title">Độ dày nét</div>
-        {(["Mảnh", "Vừa", "Đậm"] as const).map((label, i) => (
-          <Row key={label} title={label}>
-            <Slider label={`Độ dày ${label}`} value={s.penWidths[i]} min={0.8} max={8} step={0.2} fmt={(v) => `${v.toFixed(1)} px`}
-              onChange={(v) => { const a = [...s.penWidths]; a[i] = v; update({ penWidths: a }); }} />
-            <svg className="pen-preview" viewBox="0 0 120 36" aria-hidden><path d="M10 24c16-14 30 8 48-2s30-14 52 0" fill="none" stroke={s.penColors[0]} strokeWidth={s.penWidths[i]} strokeLinecap="round" /></svg>
-          </Row>
-        ))}
+        <p className="small muted">Cỡ nét và độ trong suốt của từng loại bút (bi, mực, chì, lông, dạ quang) chọn ngay trên thanh công cụ: chạm lần nữa vào bút đang dùng.</p>
         <div className="field-title">Màu bút dạ quang ({s.highlightColors.length})</div>
         <div className="row wrap" style={{ gap: 12 }}>
           {s.highlightColors.map((c, i) => <ColorField key={i} label={`Màu dạ quang ${i + 1}`} value={c} onChange={(v) => setArr("highlightColors", i, v)} />)}
@@ -93,7 +87,7 @@ export default function NotebookPrefs() {
           <Toggle on={s.penOnly} onChange={(v) => update({ penOnly: v })} label="Chỉ dùng bút" />
         </Row>
         <div className="row" style={{ marginTop: 10 }}>
-          <button className="btn small ghost" onClick={() => update({ penColors: defaultSettings.penColors, penWidths: defaultSettings.penWidths, highlightColors: defaultSettings.highlightColors, paperColor: "", defaultCover: defaultSettings.defaultCover, defaultTemplate: defaultSettings.defaultTemplate })}>
+          <button className="btn small ghost" onClick={() => update({ penColors: defaultSettings.penColors, brushes: {}, lineGap: defaultSettings.lineGap, highlightColors: defaultSettings.highlightColors, paperColor: "", defaultCover: defaultSettings.defaultCover, defaultTemplate: defaultSettings.defaultTemplate })}>
             <RotateCcw size={15} /> Về mặc định
           </button>
         </div>

@@ -462,21 +462,21 @@ label.field { display: flex; flex-direction: column; gap: 6px; font-size: 0.85re
 .nb-main { flex: 1; overflow: auto; background: var(--bg-soft); -webkit-overflow-scrolling: touch; }
 .nb-stage { padding: 14px 16px 140px; display: flex; flex-direction: column; align-items: center; }
 .nb-paper { position: relative; width: 800px; transform-origin: 0 0; background: var(--paper); box-shadow: 0 1px 3px rgba(0,0,0,.06), 0 8px 24px rgba(75,48,40,.08); border-radius: 3px; }
-.nb-paper .tpl { position: absolute; inset: 0; pointer-events: none; }
+.tpl { position: absolute; inset: 0; pointer-events: none; }
 .nb-paper .ink { position: absolute; inset: 0; z-index: 4; }
 .nb-text { position: relative; z-index: 2; padding: 56px 64px 64px; min-height: 100%; }
 .nb-paper.cornell .nb-text { padding-left: 250px; }
-.nb-editor { outline: none; font-family: var(--font-read); font-size: 18px; line-height: 32px; color: #2f201b; min-height: 900px; }
+.nb-editor { outline: none; font-family: var(--font-read); font-size: min(18px, calc(var(--line-gap, 32px) * 0.72)); line-height: var(--line-gap, 32px); color: #2f201b; min-height: 900px; }
 .nb-editor p { margin: 0; }
-.nb-editor h1 { font-family: var(--font-display); font-size: 34px; line-height: 64px; margin: 0; color: #3a2620; }
-.nb-editor h2 { font-family: var(--font-display); font-size: 26px; line-height: 64px; margin: 0; color: #3a2620; }
-.nb-editor h3 { font-family: var(--font-ui); font-size: 17px; font-weight: 650; line-height: 32px; margin: 0; letter-spacing: .02em; color: #805b45; text-transform: uppercase; }
+.nb-editor h1 { font-family: var(--font-display); font-size: 34px; line-height: calc(var(--line-gap, 32px) * 2); margin: 0; color: #3a2620; }
+.nb-editor h2 { font-family: var(--font-display); font-size: 26px; line-height: calc(var(--line-gap, 32px) * 2); margin: 0; color: #3a2620; }
+.nb-editor h3 { font-family: var(--font-ui); font-size: 17px; font-weight: 650; line-height: var(--line-gap, 32px); margin: 0; letter-spacing: .02em; color: #805b45; text-transform: uppercase; }
 .nb-editor ul, .nb-editor ol { margin: 0; padding-left: 1.4em; }
 .nb-editor li p { margin: 0; }
 .nb-editor blockquote { margin: 0; border-left: 3px solid #c5a66d; padding-left: 14px; color: #6b4e40; }
 .nb-editor mark { border-radius: 2px; padding: 0 1px; }
 .nb-editor table { border-collapse: collapse; width: 100%; margin: 8px 0; table-layout: fixed; background: #fffdf8; }
-.nb-editor td, .nb-editor th { border: 1px solid #d5c1a4; padding: 4px 8px; vertical-align: top; line-height: 28px; position: relative; }
+.nb-editor td, .nb-editor th { border: 1px solid #d5c1a4; padding: 4px 8px; vertical-align: top; line-height: calc(var(--line-gap, 32px) - 4px); position: relative; }
 .nb-editor th { background: #f4eee4; font-weight: 600; }
 .nb-editor .selectedCell::after { content: ""; position: absolute; inset: 0; background: rgba(82,107,121,.12); pointer-events: none; }
 .nb-editor img { max-width: 100%; border-radius: 6px; display: block; margin: 8px 0; }
@@ -692,3 +692,29 @@ body.inking .page-box *, body.inking .nb-paper * { -webkit-user-select: none !im
 .tpl-card { display: flex; flex-direction: column; gap: 6px; align-items: stretch; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); cursor: pointer; color: inherit; }
 .tpl-card.on { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
 .tpl-thumb { height: 70px; border-radius: 6px; border: 1px solid var(--line); background-color: var(--paper); }
+
+/* ---------- pens: size / opacity popover ---------- */
+.brush-pop { position: fixed; z-index: 70; width: 340px; padding: 12px 14px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow-l); }
+.brush-size { display: grid; place-items: center; width: 56px; height: 52px; border: 0; border-radius: 12px; background: transparent; cursor: pointer; }
+.brush-size.on { background: var(--bg-soft); box-shadow: 0 0 0 2px var(--ink); }
+.opacity-track { position: relative; margin: 14px 0 6px; height: 30px; border-radius: 15px; overflow: hidden;
+  background: linear-gradient(90deg, transparent, var(--c)), repeating-conic-gradient(#d9d9d9 0 25%, #fff 0 50%) 0 0 / 14px 14px; box-shadow: inset 0 0 0 1px var(--line); }
+.opacity-track input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 30px; margin: 0; background: transparent; }
+.opacity-track input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; border-radius: 50%; background: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.opacity-track input[type="range"]::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+
+/* ---------- lasso ---------- */
+.lasso-menu { position: absolute; z-index: 9; display: flex; gap: 2px; padding: 4px; background: var(--espresso); border-radius: 10px; box-shadow: var(--shadow-l); white-space: nowrap; }
+.lasso-menu button { background: transparent; color: var(--ivory); border: 0; min-height: 36px; padding: 0 10px; border-radius: 7px; font-size: 0.82rem; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+.lasso-menu button:hover { background: rgba(255,255,255,.12); }
+
+/* ---------- ruler ---------- */
+.ruler { position: fixed; z-index: 40; touch-action: none; border-radius: 6px; cursor: grab; -webkit-user-select: none; user-select: none;
+  background:
+    repeating-linear-gradient(90deg, rgba(255,255,255,.85) 0 1px, transparent 1px 50px) 0 0 / 100% 20px no-repeat,
+    repeating-linear-gradient(90deg, rgba(255,255,255,.6) 0 1px, transparent 1px 10px) 0 0 / 100% 11px no-repeat,
+    repeating-linear-gradient(90deg, rgba(255,255,255,.85) 0 1px, transparent 1px 50px) 0 100% / 100% 20px no-repeat,
+    repeating-linear-gradient(90deg, rgba(255,255,255,.6) 0 1px, transparent 1px 10px) 0 100% / 100% 11px no-repeat,
+    rgba(40, 34, 32, .72);
+  box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+.ruler-angle { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #fff; font-size: 13px; font-weight: 600; pointer-events: none; }

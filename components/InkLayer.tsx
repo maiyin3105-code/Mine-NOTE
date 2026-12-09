@@ -1,9 +1,12 @@
 "use client";
-import { useEffect, useRef } from "react";
-import type { InkPoint, Stroke } from "@/lib/types";
+import { useEffect, useRef, useState } from "react";
+import { Copy, CopyPlus, Scissors, Trash2, ClipboardPaste } from "lucide-react";
+import type { InkPoint, PenKind, Stroke } from "@/lib/types";
 import { uid } from "@/lib/db";
+import { getClip, rulerEdgeNear, setClip, strokeOpacity, useClip } from "@/lib/ink";
 
-export type InkTool = "none" | "pen" | "highlighter" | "eraser";
+export type InkTool = "none" | PenKind | "eraser" | "lasso";
+export const isPen = (t: InkTool | string): t is PenKind => t === "pen" || t === "fountain" || t === "pencil" || t === "marker" || t === "highlighter";
 
 interface Props {
   width: number; // displayed CSS px
@@ -12,6 +15,8 @@ interface Props {
   tool: InkTool;
   color: string;
   size: number; // in "per-mille" of page width
+  /** 0..1 */
+  opacity?: number;
   penOnly: boolean;
   onChange: (strokes: Stroke[]) => void;
   /** @deprecated fingers now scroll natively. */
@@ -77,11 +82,27 @@ function canvasScale(w: number, h: number) {
   return Math.min(dpr, Math.sqrt(MAX_AREA / Math.max(1, w * h)));
 }
 
-/** Draws pen segment i (from point i-1 to point i) with a smooth curve. */
-function penSegment(ctx: CanvasRenderingContext2D, pts: InkPoint[], i: number, base: number, W: number) {
-  const a = pts[i - 1], b = pts[i];
+/* ---------------- drawing ---------------- */
+
+/** Width of segment i (from point i-1 to point i) for the pressure-sensitive pens. */
+function segWidth(s: Stroke, a: InkPoint, b: InkPoint, base: number) {
   const p = (a.p + b.p) / 2;
-  ctx.lineWidth = Math.max(0.6, base * (0.45 + p * 0.95));
+  if (s.tool === "fountain") {
+    // flexible nib held at 45°: thick on down-strokes, thin on cross-strokes, strong pressure response
+    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    const nib = 0.4 + 0.6 * Math.abs(Math.sin(ang - Math.PI / 4));
+    return Math.max(0.5, base * (0.3 + p * 1.4) * nib);
+  }
+  if (s.tool === "pencil") return Math.max(0.5, base * (0.55 + p * 0.6));
+  return Math.max(0.6, base * (0.75 + p * 0.5)); // ballpoint: steady line
+}
+
+/** Draws segment i of a pressure-sensitive stroke with a smooth curve. */
+function penSegment(ctx: CanvasRenderingContext2D, s: Stroke, i: number, base: number, W: number, alpha: number) {
+  const pts = s.points;
+  const a = pts[i - 1], b = pts[i];
+  ctx.lineWidth = segWidth(s, a, b, base);
+  if (s.tool === "pencil") ctx.globalAlpha = alpha * (0.35 + ((a.p + b.p) / 2) * 0.65);
   ctx.beginPath();
   if (i >= 2) {
     const z = pts[i - 2];
@@ -95,7 +116,7 @@ function penSegment(ctx: CanvasRenderingContext2D, pts: InkPoint[], i: number, b
 }
 
 function penStyle(ctx: CanvasRenderingContext2D, s: Stroke) {
-  ctx.lineCap = "round";
+  ctx.lineCap = s.tool === "pencil" ? "butt" : "round";
   ctx.lineJoin = "round";
   ctx.strokeStyle = s.color;
   ctx.fillStyle = s.color;
@@ -107,24 +128,61 @@ function penDot(ctx: CanvasRenderingContext2D, pt: InkPoint, base: number, W: nu
   ctx.fill();
 }
 
-export function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, W: number) {
+/** One smooth path through all points (marker & highlighter: even width, no dark overlaps). */
+function smoothPath(ctx: CanvasRenderingContext2D, pts: InkPoint[], W: number) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x * W, pts[0].y * W);
+  if (pts.length === 1) { ctx.lineTo(pts[0].x * W + 0.01, pts[0].y * W); return; }
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    ctx.quadraticCurveTo(a.x * W, a.y * W, ((a.x + b.x) / 2) * W, ((a.y + b.y) / 2) * W);
+  }
+  const l = pts[pts.length - 1];
+  ctx.lineTo(l.x * W, l.y * W);
+}
+
+let scratch: HTMLCanvasElement | null = null;
+
+/** Draws a stroke. `alphaOverride` = draw at this alpha instead of the stroke's own (used for live drawing). */
+export function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, W: number, alphaOverride?: number) {
   const pts = s.points;
   if (!pts.length) return;
   const base = (s.width / 1000) * W;
+  const op = alphaOverride ?? strokeOpacity(s);
   ctx.save();
   penStyle(ctx, s);
-  if (s.tool === "highlighter") {
-    ctx.globalAlpha = 0.32;
-    ctx.globalCompositeOperation = "multiply";
-    ctx.lineCap = "butt";
+  if (s.tool === "highlighter" || s.tool === "marker") {
+    ctx.globalAlpha = op;
+    if (s.tool === "highlighter") ctx.lineCap = "butt";
     ctx.lineWidth = base;
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x * W, pts[0].y * W);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x * W, pts[i].y * W);
+    smoothPath(ctx, pts, W);
     ctx.stroke();
+  } else if (op < 0.999 && s.tool !== "pencil") {
+    // semi-transparent pen: draw opaque on a scratch canvas, then copy it over at the chosen opacity
+    const k = ctx.getTransform().a || 1;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const q of pts) { minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x); minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y); }
+    const pad = base * 2 + 2;
+    const bx = minX * W - pad, by = minY * W - pad;
+    const bw = Math.ceil(((maxX - minX) * W + pad * 2) * k), bh = Math.ceil(((maxY - minY) * W + pad * 2) * k);
+    if (bw > 0 && bh > 0 && bw * bh < 16_000_000) {
+      scratch = scratch ?? document.createElement("canvas");
+      scratch.width = bw; scratch.height = bh;
+      const sc = scratch.getContext("2d")!;
+      sc.setTransform(k, 0, 0, k, -bx * k, -by * k);
+      penStyle(sc, s);
+      if (pts.length === 1) penDot(sc, pts[0], base, W);
+      for (let i = 1; i < pts.length; i++) penSegment(sc, s, i, base, W, 1);
+      const t = ctx.getTransform();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = op;
+      ctx.drawImage(scratch, bx * k + t.e, by * k + t.f);
+      scratch.width = scratch.height = 1;
+    }
   } else {
+    ctx.globalAlpha = op;
     if (pts.length === 1) penDot(ctx, pts[0], base, W);
-    for (let i = 1; i < pts.length; i++) penSegment(ctx, pts, i, base, W);
+    for (let i = 1; i < pts.length; i++) penSegment(ctx, s, i, base, W, op);
   }
   ctx.restore();
 }
@@ -149,7 +207,32 @@ function setInking(on: boolean) {
   }
 }
 
-export default function InkLayer({ width, height, strokes, tool, color, size, penOnly, onChange, onTap, tapMode, eraserRadius = 0.016, eraserMode = "partial", visible = true }: Props) {
+/* ---------------- lasso helpers ---------------- */
+function inPoly(pt: InkPoint, poly: InkPoint[]) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+interface Box { x: number; y: number; w: number; h: number }
+function boundsOf(list: Stroke[]): Box | null {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const s of list) {
+    const r = s.width / 2000;
+    for (const q of s.points) { minX = Math.min(minX, q.x - r); maxX = Math.max(maxX, q.x + r); minY = Math.min(minY, q.y - r); maxY = Math.max(maxY, q.y + r); }
+  }
+  if (!isFinite(minX)) return null;
+  const pad = 0.008;
+  return { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 };
+}
+const shift = (s: Stroke, dx: number, dy: number, newId = false): Stroke => ({
+  ...s, id: newId ? uid() : s.id, points: s.points.map((q) => round({ x: q.x + dx, y: q.y + dy, p: q.p })),
+});
+
+export default function InkLayer({ width, height, strokes, tool, color, size, opacity = 1, penOnly, onChange, onTap, tapMode, eraserRadius = 0.016, eraserMode = "partial", visible = true }: Props) {
+  const hlRef = useRef<HTMLCanvasElement>(null);
   const baseRef = useRef<HTMLCanvasElement>(null);
   const liveRef = useRef<HTMLCanvasElement>(null);
   const liveCtx = useRef<CanvasRenderingContext2D | null>(null);
@@ -157,6 +240,17 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
   const drawnTo = useRef(0); // pen: segments already drawn on the live canvas
   const raf = useRef(0);
   const erasing = useRef<{ list: Stroke[]; changed: boolean; dirty: boolean; last: InkPoint | null; cursor: InkPoint | null } | null>(null);
+  const lasso = useRef<InkPoint[] | null>(null);
+  const snap = useRef<{ px: number; py: number; dx: number; dy: number } | null>(null);
+  const [sel, setSel] = useState<{ ids: string[]; box: Box } | null>(null);
+  const [drag, setDrag] = useState<{ dx: number; dy: number } | null>(null);
+  const dragStart = useRef<{ x: number; y: number; id: number } | null>(null);
+  const [pasteAt, setPasteAt] = useState<InkPoint | null>(null);
+  const clip = useClip();
+  // Layout width of the layer: differs from `width` (on-screen px) when a parent is scaled with CSS transform (notebook).
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [cssW, setCssW] = useState(width);
+  useEffect(() => { if (wrapRef.current?.offsetWidth) setCssW(wrapRef.current.offsetWidth); }, [width, sel, pasteAt]);
   const strokesRef = useRef(strokes);
   strokesRef.current = strokes;
   const lastEmitted = useRef<Stroke[] | null>(null);
@@ -176,31 +270,44 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
     return liveCtx.current;
   };
 
-  const redrawBase = (list: Stroke[]) => {
-    const c = baseRef.current;
-    if (!c || !c.width) return;
+  const ctxOf = (c: HTMLCanvasElement | null) => {
+    if (!c || !c.width) return null;
     const k = c.width / width;
     const ctx = c.getContext("2d")!;
     ctx.setTransform(k, 0, 0, k, 0, 0);
+    return ctx;
+  };
+
+  /** Highlighter strokes live on their own canvas, blended with "multiply" so text underneath stays crisp. */
+  const redrawHl = (list: Stroke[], extra?: Stroke | null, hide?: Set<string>) => {
+    const ctx = ctxOf(hlRef.current);
+    if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
-    for (const s of list) if (s.tool === "highlighter") drawStroke(ctx, s, width);
-    for (const s of list) if (s.tool !== "highlighter") drawStroke(ctx, s, width);
+    for (const s of list) if (s.tool === "highlighter" && !hide?.has(s.id)) drawStroke(ctx, s, width);
+    if (extra) drawStroke(ctx, extra, width);
+  };
+  const redrawBase = (list: Stroke[], hide?: Set<string>) => {
+    redrawHl(list, null, hide);
+    const ctx = ctxOf(baseRef.current);
+    if (!ctx) return;
+    ctx.clearRect(0, 0, width, height);
+    for (const s of list) if (s.tool !== "highlighter" && !hide?.has(s.id)) drawStroke(ctx, s, width);
   };
 
   // size canvases + redraw committed strokes (skipped when we just drew the new stroke ourselves)
   useEffect(() => {
-    const c = baseRef.current, live = liveRef.current;
-    if (!c || !live) return;
+    const c = baseRef.current, live = liveRef.current, hl = hlRef.current;
+    if (!c || !live || !hl) return;
     if (!visible || width < 1 || height < 1) {
-      c.width = c.height = live.width = live.height = 0;
+      c.width = c.height = live.width = live.height = hl.width = hl.height = 0;
       sized.current = "";
       return;
     }
     const k = canvasScale(width, height);
     const key = `${Math.round(width * k)}x${Math.round(height * k)}`;
     if (key !== sized.current) {
-      c.width = live.width = Math.round(width * k);
-      c.height = live.height = Math.round(height * k);
+      c.width = live.width = hl.width = Math.round(width * k);
+      c.height = live.height = hl.height = Math.round(height * k);
       sized.current = key;
     } else if (strokes === lastEmitted.current) {
       return; // already on screen
@@ -208,6 +315,38 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
     redrawBase(strokes);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [strokes, width, height, visible]);
+
+  // drop the lasso selection when leaving the lasso tool or when its strokes disappear (undo, erase…)
+  useEffect(() => { if (tool !== "lasso") { setSel(null); setPasteAt(null); } }, [tool]);
+  useEffect(() => {
+    if (!sel) return;
+    const have = new Set(strokes.map((s) => s.id));
+    const ids = sel.ids.filter((i) => have.has(i));
+    if (ids.length !== sel.ids.length) {
+      const box = boundsOf(strokes.filter((s) => ids.includes(s.id)));
+      setSel(ids.length && box ? { ids, box } : null);
+    }
+  }, [strokes, sel]);
+
+  // dashed outline of the selection on the live canvas
+  useEffect(() => {
+    const ctx = ctxOf(liveRef.current);
+    if (!ctx || cur.current || erasing.current || lasso.current) return;
+    ctx.clearRect(0, 0, width, height);
+    if (!sel) return;
+    const d = drag ?? { dx: 0, dy: 0 };
+    if (drag) {
+      const hide = new Set(sel.ids);
+      for (const s of strokesRef.current) if (hide.has(s.id)) drawStroke(ctx, shift(s, d.dx, d.dy), width);
+    }
+    ctx.save();
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(82,107,121,.9)";
+    ctx.strokeRect((sel.box.x + d.dx) * width, (sel.box.y + d.dy) * width, sel.box.w * width, sel.box.h * width);
+    ctx.restore();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel, drag, width, height, visible]);
 
   useEffect(() => {
     if (!drawing) return;
@@ -239,11 +378,12 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
 
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
 
-  const toNorm = (e: { clientX: number; clientY: number }, rect: DOMRect): InkPoint => ({
-    x: (e.clientX - rect.left) / rect.width,
-    y: (e.clientY - rect.top) / rect.width,
-    p: 0.5,
-  });
+  const toNorm = (e: { clientX: number; clientY: number }, rect: DOMRect): InkPoint => {
+    let cx = e.clientX, cy = e.clientY;
+    const r = snap.current;
+    if (r) { const t = (cx - r.px) * r.dx + (cy - r.py) * r.dy; cx = r.px + r.dx * t; cy = r.py + r.dy * t; }
+    return { x: (cx - rect.left) / rect.width, y: (cy - rect.top) / rect.width, p: 0.5 };
+  };
 
   /** Draws only what is new since the last frame. */
   const paint = () => {
@@ -269,19 +409,40 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
       }
       return;
     }
+    const lp = lasso.current;
+    if (lp) {
+      ctx.clearRect(0, 0, width, height);
+      ctx.save();
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "rgba(82,107,121,.95)";
+      ctx.fillStyle = "rgba(82,107,121,.07)";
+      ctx.beginPath();
+      lp.forEach((q, i) => (i ? ctx.lineTo(q.x * width, q.y * width) : ctx.moveTo(q.x * width, q.y * width)));
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
     const s = cur.current;
     if (!s) return;
-    if (s.tool === "highlighter") {
+    if (s.tool === "highlighter") { redrawHl(strokesRef.current, s); return; }
+    if (s.tool === "marker") {
       ctx.clearRect(0, 0, width, height);
       drawStroke(ctx, s, width);
       return;
     }
     const pts = s.points;
     const base = (s.width / 1000) * width;
+    const op = strokeOpacity(s);
+    // pens with opacity are drawn opaque here; the whole live canvas is faded with CSS instead (no dark overlaps)
+    const alpha = s.tool === "pencil" ? op : 1;
     ctx.save();
     penStyle(ctx, s);
+    ctx.globalAlpha = alpha;
     if (drawnTo.current === 0) { penDot(ctx, pts[0], base, width); drawnTo.current = 1; }
-    for (let i = drawnTo.current; i < pts.length; i++) penSegment(ctx, pts, i, base, width);
+    for (let i = drawnTo.current; i < pts.length; i++) penSegment(ctx, s, i, base, width, alpha);
     drawnTo.current = Math.max(drawnTo.current, pts.length);
     ctx.restore();
   };
@@ -325,11 +486,12 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
 
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    snap.current = null;
     const pt = toNorm(e, rect);
     if (tapMode && onTap) { onTap(pt.x, pt.y); return; }
     // Pen-only: fingers and palms never draw (they scroll, handled natively).
     if (penOnly && e.pointerType === "touch") return;
-    if (cur.current || erasing.current) return; // already drawing with another pointer
+    if (cur.current || erasing.current || lasso.current) return; // already drawing with another pointer
     e.preventDefault();
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     if (e.pointerType === "pen") penDown.current = true;
@@ -340,16 +502,30 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
       schedule();
       return;
     }
-    if (tool === "pen" || tool === "highlighter") {
-      pt.p = e.pointerType === "pen" ? (e.pressure || 0.5) : 0.5;
-      cur.current = { id: uid(), tool, color, width: size, points: [pt] };
+    if (tool === "lasso") {
+      setSel(null);
+      setPasteAt(null);
+      lasso.current = [pt];
+      schedule();
+      return;
+    }
+    if (isPen(tool)) {
+      // Ruler: a stroke that starts at the ruler's edge runs straight along it.
+      const edge = rulerEdgeNear(e.clientX, e.clientY);
+      if (edge) snap.current = edge;
+      const first = toNorm(e, rect);
+      first.p = e.pointerType === "pen" ? (e.pressure || 0.5) : 0.5;
+      cur.current = { id: uid(), tool, color, width: size, points: [first] };
+      if (opacity < 0.999) cur.current.opacity = +opacity.toFixed(2);
       drawnTo.current = 0;
+      const live = liveRef.current;
+      if (live) live.style.opacity = (tool === "pen" || tool === "fountain") && opacity < 0.999 ? String(opacity) : "1";
       schedule();
     }
   };
 
   const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!cur.current && !erasing.current) return;
+    if (!cur.current && !erasing.current && !lasso.current) return;
     if (penOnly && e.pointerType === "touch") return;
     const rect = e.currentTarget.getBoundingClientRect();
     const native = e.nativeEvent as PointerEvent;
@@ -357,6 +533,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
     for (const ev of list.length ? list : [native]) {
       const pt = toNorm(ev, rect);
       if (erasing.current) { eraseAt(pt); continue; }
+      if (lasso.current) { lasso.current.push(pt); continue; }
       pt.p = ev.pointerType === "pen" ? (ev.pressure || 0.5) : 0.5;
       const pts = cur.current!.points;
       const last = pts[pts.length - 1];
@@ -366,41 +543,113 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
     schedule();
   };
 
+  const emit = (next: Stroke[]) => {
+    lastEmitted.current = next;
+    onChange(next);
+  };
+
   const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (penOnly && e.pointerType === "touch") return;
     if (e.pointerType === "pen") { penDown.current = false; lastPen.current = performance.now(); }
     cancelAnimationFrame(raf.current);
     raf.current = 0;
+    snap.current = null;
+    const live = liveRef.current;
     const er = erasing.current;
     if (er) {
       if (er.dirty) redrawBase(er.list);
       erasing.current = null;
-      const live = liveRef.current;
       if (live) getLive()?.clearRect(0, 0, live.width, live.height);
-      if (er.changed) {
-        const next = er.list.map((st) => ({ ...st, points: st.points.map(round) })); // round to keep storage small
-        lastEmitted.current = next;
-        onChange(next);
-      }
+      if (er.changed) emit(er.list.map((st) => ({ ...st, points: st.points.map(round) }))); // round to keep storage small
+      return;
+    }
+    const lp = lasso.current;
+    if (lp) {
+      lasso.current = null;
+      if (live) getLive()?.clearRect(0, 0, live.width, live.height);
+      let len = 0;
+      for (let i = 1; i < lp.length; i++) len += Math.hypot(lp[i].x - lp[i - 1].x, lp[i].y - lp[i - 1].y);
+      if (len < 0.02) { if (getClip().length) setPasteAt(lp[0]); return; } // a tap: offer to paste
+      const picked = strokesRef.current.filter((s) => {
+        const pts = densify(s.points, 0.004);
+        const inside = pts.filter((q) => inPoly(q, lp)).length;
+        return inside >= Math.max(1, pts.length * 0.5);
+      });
+      const box = boundsOf(picked);
+      if (picked.length && box) setSel({ ids: picked.map((s) => s.id), box });
       return;
     }
     const s = cur.current;
     cur.current = null;
     if (!s) return;
     s.points = s.points.map(round);
-    // Move the finished stroke to the base canvas without redrawing the whole page.
-    const c = baseRef.current;
-    if (c && c.width) {
-      const k = c.width / width;
-      const ctx = c.getContext("2d")!;
-      ctx.setTransform(k, 0, 0, k, 0, 0);
-      drawStroke(ctx, s, width);
+    // Move the finished stroke to its committed canvas without redrawing the whole page.
+    if (s.tool === "highlighter") redrawHl([...strokesRef.current, s]);
+    else {
+      const ctx = ctxOf(baseRef.current);
+      if (ctx) drawStroke(ctx, s, width);
     }
-    const live = liveRef.current;
-    if (live) getLive()?.clearRect(0, 0, live.width, live.height);
-    const next = [...strokesRef.current, s];
-    lastEmitted.current = next;
-    onChange(next);
+    if (live) { getLive()?.clearRect(0, 0, live.width, live.height); live.style.opacity = "1"; }
+    emit([...strokesRef.current, s]);
+  };
+
+  /* ---- selection actions ---- */
+  const selected = () => { const ids = new Set(sel?.ids ?? []); return strokesRef.current.filter((s) => ids.has(s.id)); };
+  const onBoxDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    dragStart.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    setDrag({ dx: 0, dy: 0 });
+    redrawBase(strokesRef.current, new Set(sel?.ids ?? []));
+  };
+  const onBoxMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = dragStart.current;
+    if (!st || st.id !== e.pointerId) return;
+    setDrag({ dx: (e.clientX - st.x) / width, dy: (e.clientY - st.y) / width });
+  };
+  const onBoxUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = dragStart.current;
+    if (!st || st.id !== e.pointerId || !sel) return;
+    dragStart.current = null;
+    const dx = (e.clientX - st.x) / width, dy = (e.clientY - st.y) / width;
+    setDrag(null);
+    if (Math.hypot(dx, dy) * width < 2) { redrawBase(strokesRef.current); return; }
+    const ids = new Set(sel.ids);
+    const next = strokesRef.current.map((s) => (ids.has(s.id) ? shift(s, dx, dy) : s));
+    redrawBase(next);
+    setSel({ ids: sel.ids, box: { ...sel.box, x: sel.box.x + dx, y: sel.box.y + dy } });
+    emit(next);
+  };
+  const doDelete = () => {
+    const ids = new Set(sel?.ids ?? []);
+    const next = strokesRef.current.filter((s) => !ids.has(s.id));
+    setSel(null);
+    redrawBase(next);
+    emit(next);
+  };
+  const doCopy = () => setClip(selected().map((s) => ({ ...s, points: s.points.map((q) => ({ ...q })) })));
+  const doCut = () => { doCopy(); doDelete(); };
+  const doDuplicate = () => {
+    const copies = selected().map((s) => shift(s, 0.025, 0.025, true));
+    const next = [...strokesRef.current, ...copies];
+    redrawBase(next);
+    const box = boundsOf(copies);
+    setSel(box ? { ids: copies.map((s) => s.id), box } : null);
+    emit(next);
+  };
+  const doPaste = () => {
+    const src = getClip();
+    const b = boundsOf(src);
+    if (!pasteAt || !b) return;
+    const dx = pasteAt.x - (b.x + b.w / 2), dy = pasteAt.y - (b.y + b.h / 2);
+    const copies = src.map((s) => shift(s, dx, dy, true));
+    const next = [...strokesRef.current, ...copies];
+    redrawBase(next);
+    const box = boundsOf(copies);
+    setPasteAt(null);
+    setSel(box ? { ids: copies.map((s) => s.id), box } : null);
+    emit(next);
   };
 
   const style: React.CSSProperties = {
@@ -412,18 +661,52 @@ export default function InkLayer({ width, height, strokes, tool, color, size, pe
     WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none",
   } as React.CSSProperties;
 
+  const u = cssW / width; // on-screen px -> layout px
+  const menuTop = sel ? Math.max(4, sel.box.y * cssW - 50 * u) : 0;
+  const menuLeft = sel ? Math.min(Math.max(4, sel.box.x * cssW), cssW - 300 * u) : 0;
+  const menuStyle = { transform: `scale(${u})`, transformOrigin: "0 0" };
+
   return (
-    <div className="ink" style={{ position: "absolute", inset: 0, pointerEvents: active ? "auto" : "none", zIndex: 5 }}>
-      <canvas ref={baseRef} style={{ ...style, pointerEvents: "none" }} />
-      <canvas
-        ref={liveRef}
-        style={style}
-        onPointerDown={onDown}
-        onPointerMove={onMove}
-        onPointerUp={onUp}
-        onPointerCancel={onUp}
-        onContextMenu={(e) => e.preventDefault()}
-      />
-    </div>
+    <>
+      <canvas ref={hlRef} className="ink-hl" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", zIndex: 3, mixBlendMode: "multiply" }} />
+      <div ref={wrapRef} className="ink" style={{ position: "absolute", inset: 0, pointerEvents: active ? "auto" : "none", zIndex: 5 }}>
+        <canvas ref={baseRef} style={{ ...style, pointerEvents: "none" }} />
+        <canvas
+          ref={liveRef}
+          style={style}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onUp}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+        {sel && tool === "lasso" && (
+          <>
+            <div
+              aria-label="Kéo để di chuyển vùng đã chọn"
+              style={{
+                position: "absolute", left: (sel.box.x + (drag?.dx ?? 0)) * cssW, top: (sel.box.y + (drag?.dy ?? 0)) * cssW,
+                width: sel.box.w * cssW, height: sel.box.h * cssW, touchAction: "none", cursor: "move", zIndex: 2,
+              }}
+              onPointerDown={onBoxDown} onPointerMove={onBoxMove} onPointerUp={onBoxUp} onPointerCancel={onBoxUp}
+            />
+            {!drag && (
+              <div className="lasso-menu" style={{ left: menuLeft, top: menuTop, ...menuStyle }} onPointerDown={(e) => e.stopPropagation()}>
+                <button onClick={doDuplicate}><CopyPlus size={15} /> Nhân bản</button>
+                <button onClick={doCopy}><Copy size={15} /> Sao chép</button>
+                <button onClick={doCut}><Scissors size={15} /> Cắt</button>
+                <button onClick={doDelete}><Trash2 size={15} /> Xóa</button>
+              </div>
+            )}
+          </>
+        )}
+        {pasteAt && tool === "lasso" && clip.length > 0 && (
+          <div className="lasso-menu" style={{ left: Math.min(pasteAt.x * cssW, cssW - 140 * u), top: Math.max(4, pasteAt.y * cssW - 50 * u), ...menuStyle }} onPointerDown={(e) => e.stopPropagation()}>
+            <button onClick={doPaste}><ClipboardPaste size={15} /> Dán</button>
+            <button onClick={() => setPasteAt(null)}>Hủy</button>
+          </div>
+        )}
+      </div>
+    </>
   );
 }

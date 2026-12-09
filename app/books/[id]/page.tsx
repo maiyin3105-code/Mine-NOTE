@@ -12,16 +12,17 @@ import { Table, TableRow, TableCell, TableHeader } from "@tiptap/extension-table
 import Placeholder from "@tiptap/extension-placeholder";
 import TextAlign from "@tiptap/extension-text-align";
 import {
-  Plus, Keyboard, PenLine, Highlighter, Eraser, Undo2, Redo2, Bold, Italic, Underline as UIcon, Heading1, Heading2, Heading3,
+  Plus, Keyboard, PenLine, Undo2, Redo2, Bold, Italic, Underline as UIcon, Heading1, Heading2, Heading3,
   List, ListOrdered, Quote, Table as TableIcon, ImagePlus, Highlighter as Hl, Copy, Trash2, Pencil, ChevronUp, ChevronDown,
   PanelLeft, Search, ZoomIn, ZoomOut, Maximize2, Minimize2, Download, X, Rows3, Columns3, Strikethrough, AlignLeft, AlignCenter,
 } from "lucide-react";
 import { db } from "@/lib/db";
 import { addPage, duplicatePage, renumber, TEMPLATES, PAPER_W } from "@/lib/notebooks";
 import type { NotebookPage, Stroke, TemplateKind } from "@/lib/types";
-import EraserOptions from "@/components/EraserOptions";
 import { ERASER_SIZES } from "@/components/InkLayer";
 import InkLayer, { type InkTool } from "@/components/InkLayer";
+import InkToolbar, { inkProps, useBrushes } from "@/components/InkToolbar";
+import PaperBg, { LINE_GAPS, TemplateGrid } from "@/components/PaperBg";
 import { usePageTitle, useFocusMode } from "@/components/AppShell";
 import { useSettings } from "@/lib/settings";
 import { Modal } from "@/components/ui";
@@ -52,6 +53,7 @@ export default function NotebookPageView() {
   const [listOpen, setListOpen] = useState(true);
   const [q, setQ] = useState("");
   const [renaming, setRenaming] = useState<NotebookPage | null>(null);
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     if (!nb) return;
@@ -76,8 +78,10 @@ export default function NotebookPageView() {
   if (nb === null) return <div className="content"><div className="empty" style={{ marginTop: 30 }}><h3>Không tìm thấy sổ tay</h3></div></div>;
   const page = pages.find((p) => p.id === cur) ?? pages[0];
 
-  const newPage = async () => {
-    const p = await addPage(nb.id, nb.template, undefined, undefined, page?.order);
+  const newPage = () => setPicking(true);
+  const createPage = async (t: TemplateKind) => {
+    setPicking(false);
+    const p = await addPage(nb.id, t, undefined, undefined, page?.order);
     setCur(p.id);
   };
   const move = async (p: NotebookPage, dir: -1 | 1) => {
@@ -146,6 +150,9 @@ export default function NotebookPageView() {
         )}
       </div>
       <RenameModal page={renaming} onClose={() => setRenaming(null)} />
+      <Modal open={picking} onClose={() => setPicking(false)} title="Thêm trang mới" actions={<button className="btn" onClick={() => setPicking(false)}>Hủy</button>}>
+        <TemplateGrid value={page?.template ?? nb.template} onPick={createPage} />
+      </Modal>
     </div>
   );
 }
@@ -162,53 +169,14 @@ function RenameModal({ page, onClose }: { page: NotebookPage | null; onClose: ()
   );
 }
 
-function TemplateBg({ kind, h }: { kind: TemplateKind; h: number }) {
-  const line = "rgba(128, 91, 69, 0.16)";
-  const style: React.CSSProperties = { position: "absolute", inset: 0, pointerEvents: "none" };
-  if (kind === "lined" || kind === "cornell" || kind === "study") {
-    style.backgroundImage = `repeating-linear-gradient(to bottom, transparent 0 31px, ${line} 31px 32px)`;
-    style.backgroundPosition = "0 56px";
-    style.backgroundSize = "100% 32px";
-    style.backgroundRepeat = "repeat-y";
-    style.top = 56;
-  } else if (kind === "dotted") {
-    style.backgroundImage = `radial-gradient(circle, rgba(128,91,69,.28) 1.1px, transparent 1.3px)`;
-    style.backgroundSize = "32px 32px";
-    style.backgroundPosition = "16px 16px";
-  } else if (kind === "grid") {
-    style.backgroundImage = `linear-gradient(${line} 1px, transparent 1px), linear-gradient(90deg, ${line} 1px, transparent 1px)`;
-    style.backgroundSize = "32px 32px";
-  }
-  return (
-    <div className="tpl" style={{ height: h }}>
-      <div style={style} />
-      {kind === "study" && <div style={{ position: "absolute", top: 0, bottom: 0, left: 48, width: 1, background: "rgba(163, 93, 68, 0.25)" }} />}
-      {kind === "cornell" && (
-        <>
-          <div style={{ position: "absolute", top: 0, bottom: 170, left: 230, width: 1.5, background: "rgba(128,91,69,.35)" }} />
-          <div style={{ position: "absolute", left: 0, right: 0, bottom: 170, height: 1.5, background: "rgba(128,91,69,.35)" }} />
-          <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 169, background: "#fffdf8" }} />
-          <span className="cornell-h" style={{ left: 24, top: 24 }}>Gợi ý · Cues</span>
-          <span className="cornell-h" style={{ left: 254, top: 24 }}>Ghi chép · Notes</span>
-          <span className="cornell-h" style={{ left: 32, bottom: 140 }}>Tóm tắt · Summary</span>
-        </>
-      )}
-    </div>
-  );
-}
-
 function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: {
   page: NotebookPage; listOpen: boolean; toggleList: () => void; focus: boolean; setFocus: (v: boolean) => void; onNewPage: () => void;
 }) {
   const { settings } = useSettings();
-  const PEN_COLORS = settings.penColors;
-  const HL_COLORS = settings.highlightColors;
-  const PEN_SIZES = settings.penWidths;
+  const { update } = useSettings();
+  const brushes = useBrushes();
   const [mode, setMode] = useState<"type" | "write">(page.strokes.length && !page.text ? "write" : "type");
   const [tool, setTool] = useState<InkTool>("pen");
-  const [color, setColor] = useState(PEN_COLORS[0]);
-  const [hl, setHl] = useState(HL_COLORS[0]);
-  const [size, setSize] = useState(PEN_SIZES[1] ?? 2.4);
   const [strokes, setStrokes] = useState<Stroke[]>(page.strokes);
   const [minH, setMinH] = useState(page.height);
   const [contentH, setContentH] = useState(page.height);
@@ -316,20 +284,7 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
           <span className="sep" />
           {mode === "type" ? <FormatBar editor={editor} onImage={() => imgInput.current?.click()} /> : (
             <>
-              <button className={`btn icon small ${tool === "pen" ? "on" : "ghost"}`} onClick={() => setTool("pen")} aria-label="Bút"><PenLine size={18} /></button>
-              <button className={`btn icon small ${tool === "highlighter" ? "on" : "ghost"}`} onClick={() => setTool("highlighter")} aria-label="Dạ quang"><Highlighter size={18} /></button>
-              <button className={`btn icon small ${tool === "eraser" ? "on" : "ghost"}`} onClick={() => setTool("eraser")} aria-label="Tẩy"><Eraser size={18} /></button>
-              {tool === "eraser" && <EraserOptions />}
-              {tool !== "eraser" && <span className="sep" />}
-              {tool !== "eraser" && (tool === "highlighter" ? HL_COLORS : PEN_COLORS).map((c) => (
-                <button key={c} className={`swatch ${(tool === "highlighter" ? hl : color) === c ? "on" : ""}`} style={{ background: c }} onClick={() => (tool === "highlighter" ? setHl(c) : setColor(c))} aria-label="Màu bút" />
-              ))}
-              {tool === "pen" && (
-                <select className="select" style={{ width: 84, minHeight: 36, fontSize: 14 }} value={size} onChange={(e) => setSize(Number(e.target.value))} aria-label="Độ dày">
-                  {PEN_SIZES.map((w, i) => <option key={i} value={w}>{["Mảnh", "Vừa", "Đậm"][i] ?? w}</option>)}
-                  <option value={Math.round(PEN_SIZES[2] * 1.5 * 10) / 10}>Rất đậm</option>
-                </select>
-              )}
+              <InkToolbar tool={tool} setTool={setTool} brushes={brushes} />
               <span className="sep" />
               <button className="btn icon small ghost" onClick={inkUndo} disabled={!undo.current.length} aria-label="Hoàn tác"><Undo2 size={18} /></button>
               <button className="btn icon small ghost" onClick={inkRedo} disabled={!redo.current.length} aria-label="Làm lại"><Redo2 size={18} /></button>
@@ -339,6 +294,10 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
           <select className="select" style={{ width: 128, minHeight: 36, fontSize: 14 }} value={template} aria-label="Mẫu trang"
             onChange={(e) => { const t = e.target.value as TemplateKind; setTemplate(t); queue({ template: t }); }}>
             {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+          <select className="select" style={{ width: 124, minHeight: 36, fontSize: 14 }} value={settings.lineGap} aria-label="Khoảng cách dòng kẻ" title="Khoảng cách dòng kẻ"
+            onChange={(e) => update({ lineGap: Number(e.target.value) })}>
+            {LINE_GAPS.map((g) => <option key={g.v} value={g.v}>Dòng {g.label.toLowerCase()}</option>)}
           </select>
           <button className="btn icon small ghost" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.1).toFixed(1)))} aria-label="Thu nhỏ"><ZoomOut size={17} /></button>
           <button className="btn icon small ghost" onClick={() => setZoom((z) => Math.min(2, +(z + 0.1).toFixed(1)))} aria-label="Phóng to"><ZoomIn size={17} /></button>
@@ -350,8 +309,8 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
 
       <div className="nb-stage" ref={stageRef}>
         <div style={{ width: PAPER_W * k, height: H * k, position: "relative" }}>
-          <div className={`nb-paper ${template === "cornell" ? "cornell" : ""}`} style={{ height: H, transform: `scale(${k})` }}>
-            <TemplateBg kind={template} h={H} />
+          <div className={`nb-paper ${template === "cornell" ? "cornell" : ""}`} style={{ height: H, transform: `scale(${k})`, ["--line-gap" as string]: `${settings.lineGap}px` }}>
+            <PaperBg kind={template} h={H} gap={settings.lineGap} />
             {template === "cornell" && (
               <>
                 <div className="cornell-cue"><textarea value={cue} placeholder="Từ khóa, câu hỏi…" onChange={(e) => { setCue(e.target.value); queue({ cornellCue: e.target.value }); }} disabled={mode === "write"} /></div>
@@ -363,7 +322,7 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
             </div>
             <InkLayer
               width={PAPER_W * k} height={H * k} strokes={strokes} tool={mode === "write" ? tool : "none"}
-              color={tool === "highlighter" ? hl : color} size={tool === "highlighter" ? 20 : size}
+              {...inkProps(tool, brushes)}
               penOnly={settings.penOnly} onChange={setInk}
               eraserRadius={ERASER_SIZES[settings.eraserSize]?.r} eraserMode={settings.eraserMode} scrollEl={() => document.getElementById("nb-main")}
             />

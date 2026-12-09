@@ -5,7 +5,7 @@ import type { InkPoint, PenKind, Stroke } from "@/lib/types";
 import { uid } from "@/lib/db";
 import { getClip, rulerEdgeNear, setClip, strokeOpacity, useClip } from "@/lib/ink";
 
-export type InkTool = "none" | PenKind | "eraser" | "lasso";
+export type InkTool = "none" | PenKind | "eraser" | "lasso" | "text";
 export const isPen = (t: InkTool | string): t is PenKind => t === "pen" || t === "fountain" || t === "pencil" || t === "marker" || t === "highlighter";
 
 interface Props {
@@ -329,6 +329,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
   const penDown = useRef(false);
   const lastPen = useRef(0);
   const opts = useRef({ penOnly, active: false });
+  const tapStart = useRef<{ x: number; y: number; id: number } | null>(null);
 
   const active = tool !== "none" || !!tapMode;
   const drawing = tool !== "none" && !tapMode;
@@ -560,7 +561,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     const rect = e.currentTarget.getBoundingClientRect();
     snap.current = null;
     const pt = toNorm(e, rect);
-    if (tapMode && onTap) { onTap(pt.x, pt.y); return; }
+    if (tapMode && onTap) { tapStart.current = { x: e.clientX, y: e.clientY, id: e.pointerId }; return; }
     // Pen-only: fingers and palms never draw (they scroll, handled natively).
     if (penOnly && e.pointerType === "touch") return;
     if (cur.current || erasing.current || lasso.current) return; // already drawing with another pointer
@@ -621,6 +622,16 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
   };
 
   const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const tap = tapStart.current;
+    if (tap) {
+      tapStart.current = null;
+      // a tap (not a scroll): place the sticky note / text box where it landed
+      if (e.type === "pointerup" && tap.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 10 && onTap) {
+        const pt = toNorm(e, e.currentTarget.getBoundingClientRect());
+        onTap(pt.x, pt.y);
+      }
+      return;
+    }
     if (penOnly && e.pointerType === "touch") return;
     if (e.pointerType === "pen") { penDown.current = false; lastPen.current = performance.now(); }
     cancelAnimationFrame(raf.current);
@@ -729,7 +740,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     // Pen-only: let fingers scroll natively (smooth, like a normal page); the pencil is stopped in onTouch.
     touchAction: !active ? "auto" : tapMode ? "manipulation" : penOnly ? "pan-x pan-y" : "none",
     pointerEvents: active ? "auto" : "none",
-    cursor: tapMode ? "copy" : tool === "eraser" ? "cell" : tool === "none" ? "default" : "crosshair",
+    cursor: tool === "text" ? "text" : tapMode ? "copy" : tool === "eraser" ? "cell" : tool === "none" ? "default" : "crosshair",
     WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none",
   } as React.CSSProperties;
 

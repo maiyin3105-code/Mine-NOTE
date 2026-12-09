@@ -61,6 +61,8 @@ export interface Settings {
   lineGap: number;
   /** Last colour, size and opacity chosen for each kind of pen. */
   brushes: Partial<Record<PenKind, { color: string; size: number; opacity: number }>>;
+  /** Font size (px on an 800px page) and colour for new text boxes. */
+  textBox: { size: number; color: string };
   // --- workspace ---
   density: "compact" | "comfortable" | "spacious";
   hiddenNav: string[];
@@ -116,6 +118,7 @@ export const defaultSettings: Settings = {
   eraserMode: "partial",
   lineGap: 24,
   brushes: {},
+  textBox: { size: 20, color: "#2f201b" },
   density: "comfortable",
   hiddenNav: [],
   sidebarTagline: true,

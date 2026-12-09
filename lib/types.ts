@@ -114,11 +114,23 @@ export interface StickyNote {
   createdAt: number;
 }
 
+/** Typed text placed anywhere on a page. Position & width are normalised by page width. */
+export interface TextBox {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  text: string;
+  size: number; // font size in px on an 800px-wide page
+  color: string;
+}
+
 export interface PageAnnotations {
   id: string; // `${docId}:${page}`
   docId: string;
   page: number;
   strokes: Stroke[];
+  boxes?: TextBox[];
   marks: TextMark[];
   notes: StickyNote[];
   updatedAt: number;
@@ -148,6 +160,7 @@ export interface NotebookPage {
   content: unknown; // TipTap JSON
   text: string; // plain text for search & AI
   strokes: Stroke[];
+  boxes?: TextBox[];
   height: number; // logical height (width is fixed at 800)
   cornellCue?: string;
   cornellSummary?: string;

@@ -18,7 +18,9 @@ import {
 } from "lucide-react";
 import { db } from "@/lib/db";
 import { addPage, duplicatePage, renumber, TEMPLATES, PAPER_W } from "@/lib/notebooks";
-import type { NotebookPage, Stroke, TemplateKind } from "@/lib/types";
+import type { NotebookPage, Stroke, TemplateKind, TextBox } from "@/lib/types";
+import TextBoxLayer from "@/components/TextBoxLayer";
+import { uid } from "@/lib/db";
 import { ERASER_SIZES } from "@/components/InkLayer";
 import InkLayer, { type InkTool } from "@/components/InkLayer";
 import InkToolbar, { inkProps, useBrushes } from "@/components/InkToolbar";
@@ -178,6 +180,8 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   const [mode, setMode] = useState<"type" | "write">(page.strokes.length && !page.text ? "write" : "type");
   const [tool, setTool] = useState<InkTool>("pen");
   const [strokes, setStrokes] = useState<Stroke[]>(page.strokes);
+  const [boxes, setBoxesState] = useState<TextBox[]>(page.boxes ?? []);
+  const [editingBox, setEditingBox] = useState<string | null>(null);
   const [minH, setMinH] = useState(page.height);
   const [contentH, setContentH] = useState(page.height);
   const [stageW, setStageW] = useState(800);
@@ -261,6 +265,14 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   const inkUndo = () => { const p = undo.current.pop(); if (!p) return; redo.current.push(strokes); setStrokes(p); queue({ strokes: p }); force((n) => n + 1); };
   const inkRedo = () => { const p = redo.current.pop(); if (!p) return; undo.current.push(strokes); setStrokes(p); queue({ strokes: p }); force((n) => n + 1); };
 
+  const setBoxes = (b: TextBox[]) => { setBoxesState(b); queue({ boxes: b }); };
+  const addBox = (x: number, y: number) => {
+    const tb = settings.textBox ?? { size: 20, color: settings.penColors[0] };
+    const b: TextBox = { id: uid(), x: +x.toFixed(4), y: +Math.max(0, y - (tb.size / 800) * 0.75).toFixed(4), w: +Math.max(0.15, Math.min(0.6, 0.96 - x)).toFixed(4), text: "", size: tb.size, color: tb.color };
+    setBoxesState((prev) => [...prev, b]);
+    setEditingBox(b.id);
+  };
+
   const insertImage = async (file: File) => {
     const bmp = await createImageBitmap(file);
     const scale = Math.min(1, 1200 / bmp.width);
@@ -324,8 +336,11 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
               width={PAPER_W * k} height={H * k} strokes={strokes} tool={mode === "write" ? tool : "none"}
               {...inkProps(tool, brushes)}
               penOnly={settings.penOnly} onChange={setInk}
+              tapMode={mode === "write" && tool === "text"} onTap={addBox}
               eraserRadius={ERASER_SIZES[settings.eraserSize]?.r} eraserMode={settings.eraserMode} scrollEl={() => document.getElementById("nb-main")}
             />
+            <TextBoxLayer boxes={boxes} unit={PAPER_W} screenW={PAPER_W * k} interactive={mode === "type" || tool === "text"}
+              editing={editingBox} setEditing={setEditingBox} onChange={setBoxes} />
           </div>
         </div>
         <div className="row" style={{ marginTop: 18 }}>

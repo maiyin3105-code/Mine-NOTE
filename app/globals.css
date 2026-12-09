@@ -718,3 +718,13 @@ body.inking .page-box *, body.inking .nb-paper * { -webkit-user-select: none !im
     rgba(40, 34, 32, .72);
   box-shadow: 0 4px 16px rgba(0,0,0,.25); }
 .ruler-angle { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #fff; font-size: 13px; font-weight: 600; pointer-events: none; }
+
+/* ---------- text boxes ---------- */
+.tb-box { position: absolute; white-space: pre-wrap; word-break: break-word; padding: 2px 4px; border-radius: 4px; }
+.tb-box.editing { outline: 1.5px dashed rgba(82,107,121,.9); background: rgba(255,255,255,.35); padding: 0; }
+.tb-box textarea { display: block; border: 0; outline: none; background: transparent; resize: none; overflow: hidden; padding: 2px 4px; margin: 0; }
+.tb-tools { position: absolute; left: 0; bottom: 100%; margin-bottom: 4px; display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--espresso); border-radius: 9px; box-shadow: var(--shadow-l); white-space: nowrap; }
+.tb-tools button { background: transparent; color: var(--ivory); border: 0; min-height: 32px; min-width: 32px; padding: 0 8px; border-radius: 6px; font-size: 0.8rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.tb-tools button:hover { background: rgba(255,255,255,.12); }
+.tb-size { color: var(--ivory); font-size: 0.78rem; min-width: 20px; text-align: center; }
+.tb-width { position: absolute; right: -9px; top: 50%; width: 16px; height: 28px; margin-top: -14px; border-radius: 6px; background: rgba(82,107,121,.85); cursor: ew-resize; touch-action: none; }

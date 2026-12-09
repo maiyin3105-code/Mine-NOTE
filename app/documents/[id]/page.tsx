@@ -10,7 +10,8 @@ import {
 import { db, logActivity, uid } from "@/lib/db";
 import { getPdfjs, processDoc, runOcr } from "@/lib/docprocess";
 import { INSERT_PAGE_BASE } from "@/lib/types";
-import type { DocPage, InsertedPage, PageAnnotations, PenKind, StickyNote, Stroke, TemplateKind, TextMark } from "@/lib/types";
+import type { DocPage, InsertedPage, PageAnnotations, PenKind, StickyNote, Stroke, TemplateKind, TextBox, TextMark } from "@/lib/types";
+import TextBoxLayer from "@/components/TextBoxLayer";
 import { ERASER_SIZES, isPen } from "@/components/InkLayer";
 import InkLayer, { type InkTool } from "@/components/InkLayer";
 import InkToolbar, { inkProps, useBrushes } from "@/components/InkToolbar";
@@ -19,7 +20,7 @@ import { Modal } from "@/components/ui";
 import { usePageTitle, useFocusMode } from "@/components/AppShell";
 import { useSettings } from "@/lib/settings";
 
-type Tool = "select" | PenKind | "eraser" | "lasso" | "sticky" | "comment";
+type Tool = "select" | PenKind | "eraser" | "lasso" | "text" | "sticky" | "comment";
 type PDFDoc = Awaited<ReturnType<Awaited<ReturnType<typeof getPdfjs>>["getDocument"]>["promise"]>;
 
 const NOTE_COLORS = ["#f6e3a6", "#f3c9b8", "#cfe1c6", "#c9dbe8"];
@@ -42,6 +43,7 @@ export default function ReaderPage() {
   const [tool, setTool] = useState<Tool>("select");
   const brushes = useBrushes();
   const [inserting, setInserting] = useState(false);
+  const [editingBox, setEditingBox] = useState<string | null>(null);
   const [insertWhere, setInsertWhere] = useState<"after" | "start" | "end">("after");
   useEffect(() => { if (settings.autoFocusReader) setFocus(true); return () => setFocus(false); }, [settings.autoFocusReader, setFocus]);
   const [zoom, setZoom] = useState(1);
@@ -299,7 +301,7 @@ export default function ReaderPage() {
   const toggleBookmark = () => db.documents.update(doc.id, {
     bookmarks: bookmarked ? doc.bookmarks.filter((b) => b !== curPage) : [...doc.bookmarks, curPage].sort((a, b) => a - b),
   });
-  const inkTool: InkTool = isPen(tool) || tool === "eraser" || tool === "lasso" ? tool : "none";
+  const inkTool: InkTool = isPen(tool) || tool === "eraser" || tool === "lasso" || tool === "text" ? tool : "none";
   const ink = inkProps(inkTool, brushes);
   const inserts = doc.inserts ?? [];
   const addInsert = async (template: TemplateKind) => {
@@ -322,6 +324,13 @@ export default function ReaderPage() {
   const pageHandlers = (i: number) => ({
     onStrokes: (s: Stroke[]) => commit(i, (a) => ({ ...a, strokes: s })),
     onAddNote: (x: number, y: number) => {
+      if (tool === "text") {
+        const tb = settings.textBox ?? { size: 20, color: settings.penColors[0] };
+        const b: TextBox = { id: uid(), x: +x.toFixed(4), y: +Math.max(0, y - (tb.size / 800) * 0.75).toFixed(4), w: +Math.max(0.15, Math.min(0.6, 0.96 - x)).toFixed(4), text: "", size: tb.size, color: tb.color };
+        commit(i, (a) => ({ ...a, boxes: [...(a.boxes ?? []), b] }));
+        setEditingBox(b.id);
+        return;
+      }
       const n: StickyNote = { id: uid(), x, y, text: "", color: tool === "comment" ? "#c9dbe8" : NOTE_COLORS[0], kind: tool === "comment" ? "comment" : "sticky", open: true, createdAt: Date.now() };
       commit(i, (a) => ({ ...a, notes: [...a.notes, n] }));
       setOpenNote(n.id);
@@ -330,6 +339,8 @@ export default function ReaderPage() {
     onNote: (nid: string, patch: Partial<StickyNote>) => commit(i, (a) => ({ ...a, notes: a.notes.map((n) => (n.id === nid ? { ...n, ...patch } : n)) }), false),
     onDeleteNote: (nid: string) => commit(i, (a) => ({ ...a, notes: a.notes.filter((n) => n.id !== nid) })),
     onDeleteMark: (mid: string) => commit(i, (a) => ({ ...a, marks: a.marks.filter((m) => m.id !== mid) })),
+    onBoxes: (b: TextBox[]) => commit(i, (a) => ({ ...a, boxes: b }), false),
+    editingBox, setEditingBox,
   });
   const renderNote = (ins: InsertedPage) => (
     <PageView
@@ -635,6 +646,7 @@ interface PVProps {
   scrollEl: () => HTMLElement | null; flash: boolean; openNote: string | null; setOpenNote: (id: string | null) => void;
   onStrokes: (s: Stroke[]) => void; onAddNote: (x: number, y: number) => void;
   onNote: (id: string, patch: Partial<StickyNote>) => void; onDeleteNote: (id: string) => void; onDeleteMark: (id: string) => void;
+  onBoxes: (b: TextBox[]) => void; editingBox: string | null; setEditingBox: (id: string | null) => void;
 }
 
 function PageView(p: PVProps) {
@@ -738,10 +750,13 @@ function PageView(p: PVProps) {
         width={p.W} height={H} strokes={p.ann.strokes} tool={p.inkTool}
         color={p.ink.color} size={p.ink.size} opacity={p.ink.opacity}
         penOnly={p.penOnly} onChange={p.onStrokes} scrollEl={p.scrollEl}
-        tapMode={p.tool === "sticky" || p.tool === "comment"} onTap={p.onAddNote}
+        tapMode={p.tool === "sticky" || p.tool === "comment" || p.tool === "text"} onTap={p.onAddNote}
         eraserRadius={ERASER_SIZES[st.eraserSize]?.r} eraserMode={st.eraserMode}
         visible={visible}
       />
+
+      <TextBoxLayer boxes={p.ann.boxes ?? []} unit={p.W} screenW={p.W} interactive={p.tool === "text" || p.tool === "select"}
+        editing={p.editingBox} setEditing={p.setEditingBox} onChange={p.onBoxes} />
 
       {p.tool === "eraser" && p.ann.marks.map((m) => m.rects[0] && (
         <button key={m.id} className="btn icon small" style={{ position: "absolute", zIndex: 8, left: m.rects[0].x * p.W - 18, top: m.rects[0].y * p.W - 18, width: 30, minHeight: 30, borderRadius: 15 }}

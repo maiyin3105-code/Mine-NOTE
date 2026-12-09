@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Pen, PenTool, Pencil, Brush, Highlighter, Eraser, Lasso, Ruler, Plus } from "lucide-react";
+import { Pen, PenTool, Pencil, Brush, Highlighter, Eraser, Lasso, Ruler, Plus, Type } from "lucide-react";
 import { useSettings } from "@/lib/settings";
 import { PENS, penSpec, setRuler, toggleRuler, useRuler } from "@/lib/ink";
 import type { PenKind } from "@/lib/types";
@@ -44,8 +44,9 @@ interface Props {
 
 /** Pens, lasso, eraser and ruler, plus colour / size / opacity of the chosen pen. */
 export default function InkToolbar({ tool, setTool, brushes, hide = () => false }: Props) {
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const ruler = useRuler();
+  const tb = settings.textBox ?? { size: 20, color: settings.penColors[0] };
   const [pop, setPop] = useState<{ x: number; y: number } | null>(null);
   const sizeBtn = useRef<HTMLButtonElement>(null);
   const colorInput = useRef<HTMLInputElement>(null);
@@ -80,9 +81,23 @@ export default function InkToolbar({ tool, setTool, brushes, hide = () => false 
         );
       })}
       <button className={`btn icon small ${tool === "lasso" ? "on" : "ghost"}`} onClick={() => setTool("lasso")} aria-label="Khoanh vùng" title="Khoanh vùng: khoanh nét viết để di chuyển, sao chép, xóa" aria-pressed={tool === "lasso"}><Lasso size={18} /></button>
+      <button className={`btn icon small ${tool === "text" ? "on" : "ghost"}`} onClick={() => setTool("text")} aria-label="Hộp chữ" title="Hộp chữ: chạm vào chỗ bất kỳ trên trang để gõ chữ ở đó" aria-pressed={tool === "text"}><Type size={18} /></button>
       {!hide("eraser") && <button className={`btn icon small ${tool === "eraser" ? "on" : "ghost"}`} onClick={() => setTool("eraser")} aria-label="Tẩy" title="Tẩy" aria-pressed={tool === "eraser"}><Eraser size={18} /></button>}
       <button className={`btn icon small ${ruler.on ? "on" : "ghost"}`} onClick={toggleRuler} aria-label="Thước kẻ" title="Thước kẻ: ngón tay kéo để di chuyển, hai ngón để xoay; bút vẽ dọc mép thước sẽ thẳng" aria-pressed={ruler.on}><Ruler size={18} /></button>
       {tool === "eraser" && <EraserOptions />}
+      {tool === "text" && (
+        <>
+          <span className="sep" />
+          {settings.penColors.map((c) => (
+            <button key={c} className={`swatch ${tb.color === c ? "on" : ""}`} style={{ background: c }} onClick={() => update({ textBox: { ...tb, color: c } })} aria-label={`Màu chữ ${c}`} />
+          ))}
+          <div className="seg" style={{ marginLeft: 4 }}>
+            {[{ v: 16, l: "Nhỏ" }, { v: 20, l: "Vừa" }, { v: 26, l: "Lớn" }, { v: 34, l: "Rất lớn" }].map((o) => (
+              <button key={o.v} className={tb.size === o.v ? "on" : ""} onClick={() => update({ textBox: { ...tb, size: o.v } })}>{o.l}</button>
+            ))}
+          </div>
+        </>
+      )}
       {b && isPen(tool) && (
         <>
           <span className="sep" />

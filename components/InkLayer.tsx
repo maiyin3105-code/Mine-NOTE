@@ -87,22 +87,84 @@ function canvasScale(w: number, h: number) {
 /** Width of segment i (from point i-1 to point i) for the pressure-sensitive pens. */
 function segWidth(s: Stroke, a: InkPoint, b: InkPoint, base: number) {
   const p = (a.p + b.p) / 2;
-  if (s.tool === "fountain") {
-    // flexible nib held at 45°: thick on down-strokes, thin on cross-strokes, strong pressure response
-    const ang = Math.atan2(b.y - a.y, b.x - a.x);
-    const nib = 0.4 + 0.6 * Math.abs(Math.sin(ang - Math.PI / 4));
-    return Math.max(0.5, base * (0.3 + p * 1.4) * nib);
-  }
-  if (s.tool === "pencil") return Math.max(0.5, base * (0.55 + p * 0.6));
   return Math.max(0.6, base * (0.75 + p * 0.5)); // ballpoint: steady line
 }
 
+// Broad fountain-pen nib held at about 40° (like a calligraphy pen): moving along the nib gives a hairline,
+// moving across it gives the full width. Pressure widens the nib a little more.
+const NIB_X = Math.cos((-40 * Math.PI) / 180), NIB_Y = Math.sin((-40 * Math.PI) / 180);
+const nibHalf = (base: number, p: number) => base * 1.1 * (0.5 + p);
+
+/** Fountain pen: one filled shape swept by a flat nib along the whole stroke (no seams), plus a thin core so hairlines never vanish. */
+function drawFountain(ctx: CanvasRenderingContext2D, pts: InkPoint[], base: number, W: number) {
+  const m = (u: InkPoint, v: InkPoint): InkPoint => ({ x: (u.x + v.x) / 2, y: (u.y + v.y) / 2, p: (u.p + v.p) / 2 });
+  // sample the same smooth curve as the other pens: quadratic through midpoints
+  const path: { x: number; y: number; h: number }[] = [];
+  const push = (q: InkPoint) => path.push({ x: q.x * W, y: q.y * W, h: nibHalf(base, q.p) });
+  push(pts[0]);
+  for (let i = 1; i < pts.length; i++) {
+    const a = i >= 2 ? m(pts[i - 2], pts[i - 1]) : pts[i - 1];
+    const c = pts[i - 1];
+    const b = i === pts.length - 1 ? pts[i] : m(pts[i - 1], pts[i]);
+    for (let k = 1; k <= 4; k++) {
+      const t = k / 4, u = 1 - t;
+      push({ x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y, p: u * u * a.p + 2 * u * t * c.p + t * t * b.p });
+    }
+  }
+  ctx.beginPath();
+  path.forEach((q, i) => (i ? ctx.lineTo(q.x + NIB_X * q.h, q.y + NIB_Y * q.h) : ctx.moveTo(q.x + NIB_X * q.h, q.y + NIB_Y * q.h)));
+  for (let i = path.length - 1; i >= 0; i--) ctx.lineTo(path[i].x - NIB_X * path[i].h, path[i].y - NIB_Y * path[i].h);
+  ctx.closePath();
+  ctx.fill("nonzero");
+  // the nib edge also leaves ink at every step (fills the gaps where the outline folds over itself)
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i];
+    ctx.beginPath();
+    ctx.moveTo(a.x + NIB_X * a.h, a.y + NIB_Y * a.h);
+    ctx.lineTo(b.x + NIB_X * b.h, b.y + NIB_Y * b.h);
+    ctx.lineTo(b.x - NIB_X * b.h, b.y - NIB_Y * b.h);
+    ctx.lineTo(a.x - NIB_X * a.h, a.y - NIB_Y * a.h);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.lineWidth = Math.max(0.6, base * 0.28);
+  ctx.beginPath();
+  path.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+  ctx.stroke();
+}
+
+/** Grainy pencil texture in the stroke's colour (cached per canvas and colour). */
+const grain = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasPattern | null>>();
+function pencilPattern(ctx: CanvasRenderingContext2D, color: string) {
+  let m = grain.get(ctx);
+  if (!m) { m = new Map(); grain.set(ctx, m); }
+  if (m.has(color)) return m.get(color)!;
+  const n = 64;
+  const c = document.createElement("canvas");
+  c.width = c.height = n;
+  const g = c.getContext("2d")!;
+  g.fillStyle = color;
+  g.fillRect(0, 0, 1, 1);
+  const [r, gg, b] = g.getImageData(0, 0, 1, 1).data;
+  const img = g.createImageData(n, n);
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < n * n; i++) {
+    img.data[i * 4] = r; img.data[i * 4 + 1] = gg; img.data[i * 4 + 2] = b;
+    const v = rnd();
+    img.data[i * 4 + 3] = v < 0.12 ? 90 : 170 + Math.round(rnd() * 85);
+  }
+  g.putImageData(img, 0, 0);
+  const pat = ctx.createPattern(c, "repeat");
+  m.set(color, pat);
+  return pat;
+}
+
 /** Draws segment i of a pressure-sensitive stroke with a smooth curve. */
-function penSegment(ctx: CanvasRenderingContext2D, s: Stroke, i: number, base: number, W: number, alpha: number) {
+function penSegment(ctx: CanvasRenderingContext2D, s: Stroke, i: number, base: number, W: number, _alpha?: number) {
   const pts = s.points;
   const a = pts[i - 1], b = pts[i];
   ctx.lineWidth = segWidth(s, a, b, base);
-  if (s.tool === "pencil") ctx.globalAlpha = alpha * (0.35 + ((a.p + b.p) / 2) * 0.65);
   ctx.beginPath();
   if (i >= 2) {
     const z = pts[i - 2];
@@ -116,7 +178,7 @@ function penSegment(ctx: CanvasRenderingContext2D, s: Stroke, i: number, base: n
 }
 
 function penStyle(ctx: CanvasRenderingContext2D, s: Stroke) {
-  ctx.lineCap = s.tool === "pencil" ? "butt" : "round";
+  ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.strokeStyle = s.color;
   ctx.fillStyle = s.color;
@@ -151,13 +213,20 @@ export function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, W: number, 
   const op = alphaOverride ?? strokeOpacity(s);
   ctx.save();
   penStyle(ctx, s);
-  if (s.tool === "highlighter" || s.tool === "marker") {
+  if (s.tool === "highlighter" || s.tool === "marker" || s.tool === "pencil") {
     ctx.globalAlpha = op;
     if (s.tool === "highlighter") ctx.lineCap = "butt";
     ctx.lineWidth = base;
+    if (s.tool === "pencil") {
+      // one continuous path (no dotted joins), width from the average pressure, grainy graphite texture
+      const avg = pts.reduce((t, q) => t + q.p, 0) / pts.length;
+      ctx.lineWidth = Math.max(0.6, base * (0.6 + avg * 0.6));
+      const pat = pencilPattern(ctx, s.color);
+      if (pat) ctx.strokeStyle = pat;
+    }
     smoothPath(ctx, pts, W);
     ctx.stroke();
-  } else if (op < 0.999 && s.tool !== "pencil") {
+  } else if (op < 0.999) {
     // semi-transparent pen: draw opaque on a scratch canvas, then copy it over at the chosen opacity
     const k = ctx.getTransform().a || 1;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -172,7 +241,8 @@ export function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, W: number, 
       sc.setTransform(k, 0, 0, k, -bx * k, -by * k);
       penStyle(sc, s);
       if (pts.length === 1) penDot(sc, pts[0], base, W);
-      for (let i = 1; i < pts.length; i++) penSegment(sc, s, i, base, W, 1);
+      else if (s.tool === "fountain") drawFountain(sc, pts, base, W);
+      else for (let i = 1; i < pts.length; i++) penSegment(sc, s, i, base, W, 1);
       const t = ctx.getTransform();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalAlpha = op;
@@ -182,7 +252,8 @@ export function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, W: number, 
   } else {
     ctx.globalAlpha = op;
     if (pts.length === 1) penDot(ctx, pts[0], base, W);
-    for (let i = 1; i < pts.length; i++) penSegment(ctx, s, i, base, W, op);
+    else if (s.tool === "fountain") drawFountain(ctx, pts, base, W);
+    else for (let i = 1; i < pts.length; i++) penSegment(ctx, s, i, base, W, op);
   }
   ctx.restore();
 }
@@ -428,16 +499,17 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     const s = cur.current;
     if (!s) return;
     if (s.tool === "highlighter") { redrawHl(strokesRef.current, s); return; }
-    if (s.tool === "marker") {
+    if (s.tool === "marker" || s.tool === "pencil" || s.tool === "fountain") {
       ctx.clearRect(0, 0, width, height);
-      drawStroke(ctx, s, width);
+      // fountain: drawn opaque, the live canvas is faded with CSS when it has opacity
+      drawStroke(ctx, s, width, s.tool === "fountain" ? 1 : undefined);
       return;
     }
     const pts = s.points;
     const base = (s.width / 1000) * width;
     const op = strokeOpacity(s);
     // pens with opacity are drawn opaque here; the whole live canvas is faded with CSS instead (no dark overlaps)
-    const alpha = s.tool === "pencil" ? op : 1;
+    const alpha = 1;
     ctx.save();
     penStyle(ctx, s);
     ctx.globalAlpha = alpha;

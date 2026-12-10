@@ -99,7 +99,7 @@ function Box({ b, f, unit, screenW, interactive, editing, onEdit, onDone, onPatc
     );
   }
   return (
-    <div className="tb-box editing" style={{ left: x, top: y, width: w, pointerEvents: "auto" }}>
+    <div className="tb-box editing" data-tb={b.id} style={{ left: x, top: y, width: w, pointerEvents: "auto" }}>
       <div className="tb-tools" style={b.x > 0.55 ? { left: "auto", right: 0, transform: `scale(${ui})`, transformOrigin: "100% 100%" } : { transform: `scale(${ui})`, transformOrigin: "0 100%" }}>
         <button onPointerDown={down("move")} onPointerMove={move} onPointerUp={up} onPointerCancel={up} style={{ touchAction: "none", cursor: "move" }} aria-label="Kéo để di chuyển" title="Kéo để di chuyển"><Move size={15} /></button>
         <button onMouseDown={(e) => e.preventDefault()} onClick={() => onPatch({ size: Math.max(14, b.size - 2) })} aria-label="Chữ nhỏ hơn"><Minus size={15} /></button>
@@ -115,4 +115,10 @@ function Box({ b, f, unit, screenW, interactive, editing, onEdit, onDone, onPatc
       <span className="tb-width" onPointerDown={down("width")} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Kéo để đổi độ rộng" title="Kéo để đổi độ rộng" />
     </div>
   );
+}
+
+/** Focuses a just-created box. Call it inside the tap/click handler (after flushSync) so iPad opens the keyboard. */
+export function focusBox(id: string) {
+  const el = document.querySelector<HTMLTextAreaElement>(`[data-tb="${id}"] textarea`);
+  el?.focus({ preventScroll: true });
 }

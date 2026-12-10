@@ -14,12 +14,15 @@ import TextAlign from "@tiptap/extension-text-align";
 import {
   Plus, Keyboard, PenLine, Undo2, Redo2, Bold, Italic, Underline as UIcon, Heading1, Heading2, Heading3,
   List, ListOrdered, Quote, Table as TableIcon, ImagePlus, Highlighter as Hl, Copy, Trash2, Pencil, ChevronUp, ChevronDown,
-  PanelLeft, Search, ZoomIn, ZoomOut, Maximize2, Minimize2, Download, X, Rows3, Columns3, Strikethrough, AlignLeft, AlignCenter,
+  PanelLeft, Search, StickyNote as StickyIcon, ZoomIn, ZoomOut, Maximize2, Minimize2, Download, X, Rows3, Columns3, Strikethrough, AlignLeft, AlignCenter,
 } from "lucide-react";
 import { db } from "@/lib/db";
 import { addPage, duplicatePage, renumber, TEMPLATES, PAPER_W } from "@/lib/notebooks";
 import type { NotebookPage, Stroke, TemplateKind, TextBox } from "@/lib/types";
-import TextBoxLayer from "@/components/TextBoxLayer";
+import TextBoxLayer, { focusBox } from "@/components/TextBoxLayer";
+import StickyLayer, { onNote, STICKY_COLORS, STICKY_W, type StickyEffect } from "@/components/StickyLayer";
+import { flushSync } from "react-dom";
+import type { StickyNote } from "@/lib/types";
 import { uid } from "@/lib/db";
 import { ERASER_SIZES } from "@/components/InkLayer";
 import InkLayer, { type InkTool } from "@/components/InkLayer";
@@ -56,6 +59,7 @@ export default function NotebookPageView() {
   const [q, setQ] = useState("");
   const [renaming, setRenaming] = useState<NotebookPage | null>(null);
   const [picking, setPicking] = useState(false);
+  const [placeAt, setPlaceAt] = useState<"after" | "before" | "end">("after");
 
   useEffect(() => {
     if (!nb) return;
@@ -83,7 +87,9 @@ export default function NotebookPageView() {
   const newPage = () => setPicking(true);
   const createPage = async (t: TemplateKind) => {
     setPicking(false);
-    const p = await addPage(nb.id, t, undefined, undefined, page?.order);
+    const last = pages[pages.length - 1]?.order ?? 0;
+    const after = !page || placeAt === "end" ? last : placeAt === "before" ? page.order - 1 : page.order;
+    const p = await addPage(nb.id, t, undefined, undefined, after);
     setCur(p.id);
   };
   const move = async (p: NotebookPage, dir: -1 | 1) => {
@@ -153,7 +159,13 @@ export default function NotebookPageView() {
       </div>
       <RenameModal page={renaming} onClose={() => setRenaming(null)} />
       <Modal open={picking} onClose={() => setPicking(false)} title="Thêm trang mới" actions={<button className="btn" onClick={() => setPicking(false)}>Hủy</button>}>
+        <div className="seg" style={{ marginBottom: 14 }}>
+          <button className={placeAt === "before" ? "on" : ""} onClick={() => setPlaceAt("before")}>Trước trang {page ? pages.indexOf(page) + 1 : 1}</button>
+          <button className={placeAt === "after" ? "on" : ""} onClick={() => setPlaceAt("after")}>Sau trang {page ? pages.indexOf(page) + 1 : 1}</button>
+          <button className={placeAt === "end" ? "on" : ""} onClick={() => setPlaceAt("end")}>Cuối sổ</button>
+        </div>
         <TemplateGrid value={page?.template ?? nb.template} onPick={createPage} />
+        <p className="tiny muted" style={{ marginBottom: 0 }}>Muốn chèn chỗ khác: chọn trang đó trong danh sách bên trái trước.</p>
       </Modal>
     </div>
   );
@@ -182,6 +194,7 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   const [strokes, setStrokes] = useState<Stroke[]>(page.strokes);
   const [boxes, setBoxesState] = useState<TextBox[]>(page.boxes ?? []);
   const [editingBox, setEditingBox] = useState<string | null>(null);
+  const [notes, setNotesState] = useState<StickyNote[]>(page.notes ?? []);
   const [minH, setMinH] = useState(page.height);
   const [contentH, setContentH] = useState(page.height);
   const [stageW, setStageW] = useState(800);
@@ -269,8 +282,28 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   const addBox = (x: number, y: number) => {
     const tb = settings.textBox ?? { size: 20, color: settings.penColors[0] };
     const b: TextBox = { id: uid(), x: +x.toFixed(4), y: +Math.max(0, y - (tb.size / 800) * 0.75).toFixed(4), w: +Math.max(0.15, Math.min(0.6, 0.96 - x)).toFixed(4), text: "", size: tb.size, color: tb.color };
-    setBoxesState((prev) => [...prev, b]);
-    setEditingBox(b.id);
+    // render the box right away and focus it inside the same tap, so the iPad keyboard opens
+    flushSync(() => { setBoxesState((prev) => [...prev, b]); setEditingBox(b.id); });
+    focusBox(b.id);
+  };
+  const setNotes = (list: StickyNote[], fx?: StickyEffect) => {
+    setNotesState(list);
+    queue({ notes: list });
+    if (fx?.kind === "move") setInk(strokes.map((st) => (onNote(st, fx.rect) ? { ...st, points: st.points.map((q) => ({ ...q, x: +(q.x + fx.dx).toFixed(4), y: +(q.y + fx.dy).toFixed(4) })) } : st)));
+    if (fx?.kind === "delete" && strokes.some((st) => onNote(st, fx.rect))) setInk(strokes.filter((st) => !onNote(st, fx.rect)));
+  };
+  const addSticky = (x: number, y: number) => {
+    const n: StickyNote = { id: uid(), x: +Math.min(x, 1 - STICKY_W - 0.01).toFixed(4), y: +y.toFixed(4), text: "", color: STICKY_COLORS[notes.length % STICKY_COLORS.length], kind: "sticky", open: true, createdAt: Date.now() };
+    flushSync(() => setNotes([...notes, n]));
+    document.querySelector<HTMLTextAreaElement>(`[data-note="${n.id}"] textarea`)?.focus({ preventScroll: true });
+  };
+  /** Gõ phím: a tap on empty paper (not on typed text) starts a text box right there. */
+  const paperTap = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (mode !== "type") return;
+    const t = e.target as HTMLElement;
+    if (t.closest(".ProseMirror, .tb-box, .paper-note, textarea, input, button, .cornell-cue, .cornell-sum")) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    addBox((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.width);
   };
 
   const insertImage = async (file: File) => {
@@ -297,6 +330,7 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
           {mode === "type" ? <FormatBar editor={editor} onImage={() => imgInput.current?.click()} /> : (
             <>
               <InkToolbar tool={tool} setTool={setTool} brushes={brushes} />
+              <button className={`btn icon small ${tool === "sticky" ? "on" : "ghost"}`} onClick={() => setTool("sticky")} aria-label="Giấy nhớ" title="Giấy nhớ: chạm vào trang để dán một tờ giấy nhớ"><StickyIcon size={18} /></button>
               <span className="sep" />
               <button className="btn icon small ghost" onClick={inkUndo} disabled={!undo.current.length} aria-label="Hoàn tác"><Undo2 size={18} /></button>
               <button className="btn icon small ghost" onClick={inkRedo} disabled={!redo.current.length} aria-label="Làm lại"><Redo2 size={18} /></button>
@@ -321,7 +355,7 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
 
       <div className="nb-stage" ref={stageRef}>
         <div style={{ width: PAPER_W * k, height: H * k, position: "relative" }}>
-          <div className={`nb-paper ${template === "cornell" ? "cornell" : ""}`} style={{ height: H, transform: `scale(${k})`, ["--line-gap" as string]: `${settings.lineGap}px` }}>
+          <div className={`nb-paper ${template === "cornell" ? "cornell" : ""}`} style={{ height: H, transform: `scale(${k})`, ["--line-gap" as string]: `${settings.lineGap}px` }} onClick={paperTap}>
             <PaperBg kind={template} h={H} gap={settings.lineGap} />
             {template === "cornell" && (
               <>
@@ -336,9 +370,11 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
               width={PAPER_W * k} height={H * k} strokes={strokes} tool={mode === "write" ? tool : "none"}
               {...inkProps(tool, brushes)}
               penOnly={settings.penOnly} onChange={setInk}
-              tapMode={mode === "write" && tool === "text"} onTap={addBox}
+              tapMode={mode === "write" && (tool === "text" || tool === "sticky")} onTap={(x, y) => (tool === "sticky" ? addSticky(x, y) : addBox(x, y))}
               eraserRadius={ERASER_SIZES[settings.eraserSize]?.r} eraserMode={settings.eraserMode} scrollEl={() => document.getElementById("nb-main")}
             />
+            <StickyLayer notes={notes} unit={PAPER_W} screenW={PAPER_W * k} interactive={mode === "type" || tool === "sticky" || tool === "text"}
+              onChange={setNotes} confirmDelete={(n) => !strokes.some((st) => onNote(st, { x: n.x, y: n.y, w: n.w ?? STICKY_W, h: n.h ?? STICKY_W })) || confirm("Xóa giấy nhớ này cùng chữ viết tay trên nó?")} />
             <TextBoxLayer boxes={boxes} unit={PAPER_W} screenW={PAPER_W * k} interactive={mode === "type" || tool === "text"}
               editing={editingBox} setEditing={setEditingBox} onChange={setBoxes} />
           </div>

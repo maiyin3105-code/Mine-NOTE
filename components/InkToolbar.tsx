@@ -156,7 +156,7 @@ function RulerOverlay() {
 
   useLayoutEffect(() => {
     // keep the ruler on screen after rotation of the iPad
-    const on = () => setRuler({ cx: Math.min(r.cx, window.innerWidth - 40), cy: Math.min(r.cy, window.innerHeight - 40) });
+    const on = () => setRuler({ cx: Math.min(r.cx, window.innerWidth - 40), cy: Math.min(r.cy, window.innerHeight - 40), length: Math.round(window.innerWidth * 0.94) });
     window.addEventListener("resize", on);
     return () => window.removeEventListener("resize", on);
   }, [r.cx, r.cy]);

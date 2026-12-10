@@ -11,7 +11,9 @@ import { db, logActivity, uid } from "@/lib/db";
 import { getPdfjs, processDoc, runOcr } from "@/lib/docprocess";
 import { INSERT_PAGE_BASE } from "@/lib/types";
 import type { DocPage, InsertedPage, PageAnnotations, PenKind, StickyNote, Stroke, TemplateKind, TextBox, TextMark } from "@/lib/types";
-import TextBoxLayer from "@/components/TextBoxLayer";
+import TextBoxLayer, { focusBox } from "@/components/TextBoxLayer";
+import StickyLayer, { onNote, STICKY_COLORS, STICKY_W, type StickyEffect } from "@/components/StickyLayer";
+import { flushSync } from "react-dom";
 import { ERASER_SIZES, isPen } from "@/components/InkLayer";
 import InkLayer, { type InkTool } from "@/components/InkLayer";
 import InkToolbar, { inkProps, useBrushes } from "@/components/InkToolbar";
@@ -34,6 +36,7 @@ export default function ReaderPage() {
   const { focus, setFocus } = useFocusMode();
   const doc = useLiveQuery(() => db.documents.get(id), [id]);
   const pages = useLiveQuery(() => db.docPages.where("docId").equals(id).sortBy("index"), [id]);
+  const ready = doc?.status === "ready" && pages !== undefined;
   usePageTitle(doc?.name);
 
   const [anns, setAnns] = useState<Record<number, PageAnnotations>>({});
@@ -44,7 +47,9 @@ export default function ReaderPage() {
   const brushes = useBrushes();
   const [inserting, setInserting] = useState(false);
   const [editingBox, setEditingBox] = useState<string | null>(null);
-  const [insertWhere, setInsertWhere] = useState<"after" | "start" | "end">("after");
+  const [insertSide, setInsertSide] = useState<"before" | "after">("after");
+  const [insertAt, setInsertAt] = useState("1"); // 1-based page number, as typed
+  const [insertAnchor, setInsertAnchor] = useState<InsertedPage | null>(null); // "after this note page"
   useEffect(() => { if (settings.autoFocusReader) setFocus(true); return () => setFocus(false); }, [settings.autoFocusReader, setFocus]);
   const [zoom, setZoom] = useState(1);
   const [view, setView] = useState<"page" | "reflow">("page");
@@ -156,8 +161,11 @@ export default function ReaderPage() {
       });
     };
     el.addEventListener("scroll", on, { passive: true });
+    on();
     return () => el.removeEventListener("scroll", on);
-  }, [view, pageCount]);
+    // `ready`: the scroll box only exists once the document AND its pages have loaded. Before this fix the listener
+    // was attached while the loading screen was showing, so the current page stayed at 1 (new pages went after page 1).
+  }, [view, pageCount, ready]);
 
   useEffect(() => {
     if (!doc || !restored.current) return;
@@ -304,11 +312,45 @@ export default function ReaderPage() {
   const inkTool: InkTool = isPen(tool) || tool === "eraser" || tool === "lasso" || tool === "text" ? tool : "none";
   const ink = inkProps(inkTool, brushes);
   const inserts = doc.inserts ?? [];
+  const keyOf = (x: InsertedPage) => x.pos ?? x.createdAt;
+  const openInsert = (anchor: InsertedPage | null = null) => {
+    // read the page in view straight from the screen, so the default is always the page being looked at
+    const el = mainRef.current;
+    let cur = curPage;
+    if (el) {
+      const mid = el.getBoundingClientRect().top + el.clientHeight * 0.35;
+      el.querySelectorAll<HTMLElement>("[data-page]").forEach((b) => { if (b.getBoundingClientRect().top <= mid) cur = Number(b.dataset.page); });
+    }
+    setInsertAt(String(cur + 1));
+    setInsertSide("after");
+    setInsertAnchor(anchor);
+    setInserting(true);
+  };
   const addInsert = async (template: TemplateKind) => {
     setInserting(false);
-    const after = insertWhere === "after" ? curPage : insertWhere === "end" ? pageCount - 1 : -1;
+    let after: number, pos: number;
+    if (insertAnchor) {
+      // right after an inserted note page, before the next one
+      after = insertAnchor.after;
+      const group = notesAfter(after);
+      const next = group[group.indexOf(group.find((x) => x.id === insertAnchor.id)!) + 1];
+      pos = next ? (keyOf(insertAnchor) + keyOf(next)) / 2 : keyOf(insertAnchor) + 1;
+    } else {
+      const n = Math.min(Math.max(1, parseInt(insertAt, 10) || 1), pageCount);
+      if (insertSide === "after") {
+        // directly after page n, ahead of any note pages already there
+        after = n - 1;
+        const group = notesAfter(after);
+        pos = group.length ? keyOf(group[0]) - 1 : Date.now();
+      } else {
+        // directly before page n, after any note pages that already sit before it
+        after = n - 2;
+        const group = notesAfter(after);
+        pos = group.length ? keyOf(group[group.length - 1]) + 1 : Date.now();
+      }
+    }
     const slot = Math.max(INSERT_PAGE_BASE - 1, ...inserts.map((x) => x.slot)) + 1;
-    const ins: InsertedPage = { id: uid(), after, template, slot, createdAt: Date.now() };
+    const ins: InsertedPage = { id: uid(), after, template, slot, createdAt: Date.now(), pos };
     await db.documents.update(doc.id, { inserts: [...inserts, ins] });
     setTimeout(() => goTo(slot), 150);
   };
@@ -318,7 +360,7 @@ export default function ReaderPage() {
     await db.annotations.delete(`${doc.id}:${ins.slot}`);
     setAnns((prev) => { const n = { ...prev }; delete n[ins.slot]; return n; });
   };
-  const notesAfter = (i: number) => inserts.filter((x) => x.after === i).sort((a, b) => a.createdAt - b.createdAt);
+  function notesAfter(i: number) { return inserts.filter((x) => x.after === i).sort((a, b) => keyOf(a) - keyOf(b)); }
   const canReflow = pages.some((p) => p.text.trim());
 
   const pageHandlers = (i: number) => ({
@@ -327,8 +369,15 @@ export default function ReaderPage() {
       if (tool === "text") {
         const tb = settings.textBox ?? { size: 20, color: settings.penColors[0] };
         const b: TextBox = { id: uid(), x: +x.toFixed(4), y: +Math.max(0, y - (tb.size / 800) * 0.75).toFixed(4), w: +Math.max(0.15, Math.min(0.6, 0.96 - x)).toFixed(4), text: "", size: tb.size, color: tb.color };
-        commit(i, (a) => ({ ...a, boxes: [...(a.boxes ?? []), b] }));
-        setEditingBox(b.id);
+        // render the box and focus it inside the same tap, so the iPad keyboard opens right there
+        flushSync(() => { commit(i, (a) => ({ ...a, boxes: [...(a.boxes ?? []), b] })); setEditingBox(b.id); });
+        focusBox(b.id);
+        return;
+      }
+      if (tool === "sticky") {
+        const n: StickyNote = { id: uid(), x: +Math.min(x, 1 - STICKY_W - 0.01).toFixed(4), y: +y.toFixed(4), text: "", color: STICKY_COLORS[Math.floor(Math.random() * STICKY_COLORS.length)], kind: "sticky", open: true, createdAt: Date.now() };
+        flushSync(() => commit(i, (a) => ({ ...a, notes: [...a.notes, n] })));
+        document.querySelector<HTMLTextAreaElement>(`[data-note="${n.id}"] textarea`)?.focus({ preventScroll: true });
         return;
       }
       const n: StickyNote = { id: uid(), x, y, text: "", color: tool === "comment" ? "#c9dbe8" : NOTE_COLORS[0], kind: tool === "comment" ? "comment" : "sticky", open: true, createdAt: Date.now() };
@@ -340,6 +389,13 @@ export default function ReaderPage() {
     onDeleteNote: (nid: string) => commit(i, (a) => ({ ...a, notes: a.notes.filter((n) => n.id !== nid) })),
     onDeleteMark: (mid: string) => commit(i, (a) => ({ ...a, marks: a.marks.filter((m) => m.id !== mid) })),
     onBoxes: (b: TextBox[]) => commit(i, (a) => ({ ...a, boxes: b }), false),
+    onStickies: (list: StickyNote[], fx?: StickyEffect) => commit(i, (a) => {
+      // text edits are not undo steps; moves, resizes, colour changes and deletes are
+      const strokes = fx?.kind === "move"
+        ? a.strokes.map((st) => (onNote(st, fx.rect) ? { ...st, points: st.points.map((q) => ({ ...q, x: +(q.x + fx.dx).toFixed(4), y: +(q.y + fx.dy).toFixed(4) })) } : st))
+        : fx?.kind === "delete" ? a.strokes.filter((st) => !onNote(st, fx.rect)) : a.strokes;
+      return { ...a, notes: [...list, ...a.notes.filter((n) => n.kind === "comment" && !list.some((x) => x.id === n.id))], strokes };
+    }, !!fx || list.length !== (anns[i]?.notes.length ?? 0)),
     editingBox, setEditingBox,
   });
   const renderNote = (ins: InsertedPage) => (
@@ -349,6 +405,7 @@ export default function ReaderPage() {
       template={ins.template}
       lineGap={settings.lineGap}
       onRemove={() => removeInsert(ins)}
+      onInsertAfter={() => openInsert(ins)}
       W={W}
       ratio={ratios[Math.max(0, ins.after)] ?? (doc.type === "pdf" ? 1.294 : 1131 / 800)}
       docType="note"
@@ -470,7 +527,7 @@ export default function ReaderPage() {
                 <span className="sep" />
                 {!hidden("sticky") && <ToolBtn on={tool === "sticky"} onClick={() => setTool("sticky")} label="Ghi chú dán (chạm vào trang)"><StickyIcon size={18} /></ToolBtn>}
                 {!hidden("comment") && <ToolBtn on={tool === "comment"} onClick={() => setTool("comment")} label="Bình luận (chạm vào trang)"><MessageSquare size={18} /></ToolBtn>}
-                <ToolBtn on={inserting} onClick={() => setInserting(true)} label="Thêm trang ghi chú (kẻ ngang, ô vuông, chấm…)"><FilePlus size={18} /></ToolBtn>
+                <ToolBtn on={inserting} onClick={() => openInsert()} label="Thêm trang ghi chú (kẻ ngang, ô vuông, chấm…)"><FilePlus size={18} /></ToolBtn>
                 {!hidden("undo") && <>
                 <span className="sep" />
                 <button className="btn icon small ghost" onClick={doUndo} disabled={!undo.current.length} aria-label="Hoàn tác"><Undo2 size={18} /></button>
@@ -564,11 +621,28 @@ export default function ReaderPage() {
       </div>
 
       <Modal open={inserting} onClose={() => setInserting(false)} title="Thêm trang ghi chú" actions={<button className="btn" onClick={() => setInserting(false)}>Hủy</button>}>
-        <div className="seg" style={{ marginBottom: 14 }}>
-          <button className={insertWhere === "after" ? "on" : ""} onClick={() => setInsertWhere("after")}>Sau trang {curPage + 1}</button>
-          <button className={insertWhere === "start" ? "on" : ""} onClick={() => setInsertWhere("start")}>Đầu tài liệu</button>
-          <button className={insertWhere === "end" ? "on" : ""} onClick={() => setInsertWhere("end")}>Cuối tài liệu</button>
-        </div>
+        {insertAnchor ? (
+          <p className="small" style={{ marginTop: 0 }}>Trang mới sẽ nằm ngay sau trang ghi chú bạn vừa chọn. <button className="btn small ghost" onClick={() => setInsertAnchor(null)}>Chọn vị trí khác</button></p>
+        ) : (
+          <div className="col" style={{ gap: 10, marginBottom: 14 }}>
+            <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
+              <div className="seg">
+                <button className={insertSide === "before" ? "on" : ""} onClick={() => setInsertSide("before")}>Trước</button>
+                <button className={insertSide === "after" ? "on" : ""} onClick={() => setInsertSide("after")}>Sau</button>
+              </div>
+              <span>trang</span>
+              <input className="input" style={{ width: 76, minHeight: 40, textAlign: "center", fontSize: 16 }} inputMode="numeric" value={insertAt}
+                onChange={(e) => setInsertAt(e.target.value.replace(/[^0-9]/g, ""))} aria-label="Số trang" />
+              <span className="small muted">/ {pageCount}</span>
+            </div>
+            <div className="row wrap" style={{ gap: 6 }}>
+              <button className="btn small ghost" onClick={() => { setInsertSide("before"); setInsertAt("1"); }}>Đầu tài liệu</button>
+              <button className="btn small ghost" onClick={() => { setInsertSide("after"); setInsertAt(String(curPage + 1)); }}>Sau trang đang xem ({curPage + 1})</button>
+              <button className="btn small ghost" onClick={() => { setInsertSide("after"); setInsertAt(String(pageCount)); }}>Cuối tài liệu</button>
+            </div>
+            <p className="tiny muted" style={{ margin: 0 }}>Trang mới nằm {insertSide === "before" ? "ngay trước" : "ngay sau"} trang {Math.min(Math.max(1, parseInt(insertAt, 10) || 1), pageCount)}.</p>
+          </div>
+        )}
         <TemplateGrid onPick={addInsert} />
         <p className="tiny muted" style={{ marginBottom: 0 }}>Khoảng cách dòng kẻ chỉnh trong Sổ tay hoặc Cài đặt → Sổ tay & bút. Tệp gốc không bị thay đổi.</p>
       </Modal>
@@ -642,11 +716,12 @@ interface PVProps {
   index: number; W: number; ratio: number; docType: string; pdf: PDFDoc | null; page?: DocPage; imgUrl: string | null;
   ann: PageAnnotations; inkTool: InkTool; tool: Tool; ink: { color: string; size: number; opacity: number }; penOnly: boolean;
   /** Set for an inserted note page. */
-  template?: TemplateKind; lineGap?: number; onRemove?: () => void;
+  template?: TemplateKind; lineGap?: number; onRemove?: () => void; onInsertAfter?: () => void;
   scrollEl: () => HTMLElement | null; flash: boolean; openNote: string | null; setOpenNote: (id: string | null) => void;
   onStrokes: (s: Stroke[]) => void; onAddNote: (x: number, y: number) => void;
   onNote: (id: string, patch: Partial<StickyNote>) => void; onDeleteNote: (id: string) => void; onDeleteMark: (id: string) => void;
   onBoxes: (b: TextBox[]) => void; editingBox: string | null; setEditingBox: (id: string | null) => void;
+  onStickies: (list: StickyNote[], fx?: StickyEffect) => void;
 }
 
 function PageView(p: PVProps) {
@@ -726,7 +801,10 @@ function PageView(p: PVProps) {
         </div>
       )}
       {p.template && p.onRemove && (
-        <button className="btn icon small ghost no-print" style={{ position: "absolute", top: 6, right: 6, zIndex: 8 }} onClick={p.onRemove} aria-label="Xóa trang ghi chú" title="Xóa trang ghi chú"><Trash2 size={15} /></button>
+        <div className="row no-print" style={{ position: "absolute", top: 6, right: 6, zIndex: 8, gap: 2 }}>
+          {p.onInsertAfter && <button className="btn icon small ghost" onClick={p.onInsertAfter} aria-label="Thêm trang sau trang này" title="Thêm trang sau trang này"><FilePlus size={15} /></button>}
+          <button className="btn icon small ghost" onClick={p.onRemove} aria-label="Xóa trang ghi chú" title="Xóa trang ghi chú"><Trash2 size={15} /></button>
+        </div>
       )}
       {p.docType === "pdf" && <canvas ref={canvasRef} className="pdf" />}
       {p.docType === "pdf" && <div ref={textRef} className="textLayer" style={{ pointerEvents: p.tool === "select" ? "auto" : "none" }} />}
@@ -763,7 +841,9 @@ function PageView(p: PVProps) {
           onClick={() => p.onDeleteMark(m.id)} aria-label="Xóa tô sáng"><X size={14} /></button>
       ))}
 
-      {p.ann.notes.map((n) => (
+      <StickyLayer notes={p.ann.notes} unit={p.W} screenW={p.W} interactive={p.tool === "select" || p.tool === "sticky" || p.tool === "text"}
+        onChange={p.onStickies} confirmDelete={(n) => !p.ann.strokes.some((st) => onNote(st, { x: n.x, y: n.y, w: n.w ?? STICKY_W, h: n.h ?? STICKY_W })) || confirm("Xóa giấy nhớ này cùng chữ viết tay trên nó?")} />
+      {p.ann.notes.filter((n) => n.kind === "comment").map((n) => (
         <div key={n.id}>
           <button className="sticky" style={{ left: n.x * p.W, top: n.y * p.W, background: n.color }} onClick={() => p.setOpenNote(p.openNote === n.id ? null : n.id)} aria-label="Mở ghi chú">
             {n.kind === "comment" ? <MessageSquare size={15} /> : <StickyIcon size={15} />}

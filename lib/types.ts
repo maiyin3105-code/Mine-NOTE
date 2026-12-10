@@ -49,6 +49,8 @@ export interface InsertedPage {
   template: TemplateKind;
   /** Annotation slot used for this page (>= INSERT_PAGE_BASE so it never clashes with real pages). */
   slot: number;
+  /** Order among the note pages that follow the same original page (smaller first; missing = createdAt order). */
+  pos?: number;
   createdAt: number;
 }
 
@@ -112,6 +114,9 @@ export interface StickyNote {
   kind: "sticky" | "comment";
   open: boolean;
   createdAt: number;
+  /** Sticky note size, normalised by page width (missing = default size). */
+  w?: number;
+  h?: number;
 }
 
 /** Typed text placed anywhere on a page. Position & width are normalised by page width. */
@@ -161,6 +166,7 @@ export interface NotebookPage {
   text: string; // plain text for search & AI
   strokes: Stroke[];
   boxes?: TextBox[];
+  notes?: StickyNote[];
   height: number; // logical height (width is fixed at 800)
   cornellCue?: string;
   cornellSummary?: string;

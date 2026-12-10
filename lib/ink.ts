@@ -29,7 +29,7 @@ export const strokeOpacity = (s: Stroke) => s.opacity ?? (s.tool === "highlighte
 
 export interface RulerState { on: boolean; cx: number; cy: number; angle: number; length: number; thick: number }
 
-let ruler: RulerState = { on: false, cx: 0, cy: 0, angle: 0, length: 640, thick: 64 };
+let ruler: RulerState = { on: false, cx: 0, cy: 0, angle: 0, length: 1000, thick: 64 };
 const subs = new Set<() => void>();
 export const getRuler = () => ruler;
 export function setRuler(patch: Partial<RulerState>) {
@@ -38,7 +38,8 @@ export function setRuler(patch: Partial<RulerState>) {
 }
 export function toggleRuler() {
   if (ruler.on) return setRuler({ on: false });
-  const len = Math.min(720, Math.round(window.innerWidth * 0.7));
+  // almost the whole width of the screen, so one stroke can cross a full page
+  const len = Math.round(window.innerWidth * 0.94);
   setRuler({ on: true, cx: window.innerWidth / 2, cy: window.innerHeight * 0.45, length: len });
 }
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };

@@ -1,6 +1,7 @@
 "use client";
 import { db, logActivity, uid } from "./db";
 import type { Notebook, NotebookPage, TemplateKind } from "./types";
+import { PATTERN_COVERS, designBg, designInk, designOf } from "./covers";
 
 export const COVERS: { id: string; name: string; bg: string; ink: string }[] = [
   { id: "espresso", name: "Espresso", bg: "linear-gradient(160deg,#5a3a30,#3f2720)", ink: "#f4eee4" },
@@ -14,8 +15,10 @@ export const COVERS: { id: string; name: string; bg: string; ink: string }[] = [
   { id: "marble", name: "Marble", bg: "radial-gradient(circle at 20% 30%,rgba(255,255,255,.7),transparent 40%),radial-gradient(circle at 80% 70%,rgba(184,195,201,.5),transparent 45%),linear-gradient(135deg,#ece7df,#d9d2c6)", ink: "#4b3028" },
   { id: "night", name: "Midnight", bg: "linear-gradient(160deg,#2f2a2e,#1f1b1e)", ink: "#c5a66d" },
 ];
-/** Covers can be a preset id or a custom colour stored as "custom:#rrggbb". */
+/** Covers can be a preset id, a patterned preset ("pat-…"), your own design ("design:{…}") or a custom colour stored as "custom:#rrggbb". */
 export function coverOf(id: string) {
+  const d = designOf(id);
+  if (d) return { id, name: PATTERN_COVERS.find((c) => c.id === id)?.name ?? "Bìa tự thiết kế", bg: designBg(d), ink: designInk(d) };
   if (id?.startsWith("custom:")) {
     const hex = id.slice(7);
     const n = parseInt(hex.replace("#", ""), 16);

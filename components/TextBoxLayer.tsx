@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Move, Trash2, Minus, Plus } from "lucide-react";
+import { Move, Trash2, Minus, Plus, Bold, Highlighter } from "lucide-react";
 import type { TextBox } from "@/lib/types";
+import { ColorChip } from "./ColorPicker";
+import { useSettings } from "@/lib/settings";
 
 interface Props {
   boxes: TextBox[];
@@ -87,30 +89,39 @@ function Box({ b, f, unit, screenW, interactive, editing, onEdit, onDone, onPatc
 
   const x = (b.x + (drag?.dx ?? 0)) * unit, y = (b.y + (drag?.dy ?? 0)) * unit;
   const w = Math.max(0.08, b.w + (drag?.dw ?? 0)) * unit;
-  const font: React.CSSProperties = { fontSize: b.size * f, lineHeight: 1.4, color: b.color, fontFamily: "var(--font-read)" };
+  const { settings } = useSettings();
+  const font: React.CSSProperties = { fontSize: b.size * f, lineHeight: 1.4, color: b.color, fontFamily: "var(--font-read)", fontWeight: b.bold ? 700 : undefined };
+  const bg: React.CSSProperties = b.bg ? { background: b.bg } : {};
   const ui = unit / Math.max(1, screenW); // keep the little toolbar at normal size inside a scaled page
 
   if (!editing) {
     return (
-      <div className="tb-box" style={{ left: x, top: y, width: w, ...font, pointerEvents: interactive ? "auto" : "none", cursor: interactive ? "text" : undefined }}
+      <div className="tb-box" style={{ left: x, top: y, width: w, ...font, ...bg, pointerEvents: interactive ? "auto" : "none", cursor: interactive ? "text" : undefined }}
         onClick={(e) => { if (!interactive) return; e.stopPropagation(); onEdit(); }}>
         {b.text || " "}
       </div>
     );
   }
   return (
-    <div className="tb-box editing" data-tb={b.id} style={{ left: x, top: y, width: w, pointerEvents: "auto" }}>
+    <div className="tb-box editing" data-tb={b.id} style={{ left: x, top: y, width: w, pointerEvents: "auto", ...bg }}>
       <div className="tb-tools" style={b.x > 0.55 ? { left: "auto", right: 0, transform: `scale(${ui})`, transformOrigin: "100% 100%" } : { transform: `scale(${ui})`, transformOrigin: "0 100%" }}>
         <button onPointerDown={down("move")} onPointerMove={move} onPointerUp={up} onPointerCancel={up} style={{ touchAction: "none", cursor: "move" }} aria-label="Kéo để di chuyển" title="Kéo để di chuyển"><Move size={15} /></button>
         <button onMouseDown={(e) => e.preventDefault()} onClick={() => onPatch({ size: Math.max(14, b.size - 2) })} aria-label="Chữ nhỏ hơn"><Minus size={15} /></button>
         <span className="tb-size">{b.size}</span>
         <button onMouseDown={(e) => e.preventDefault()} onClick={() => onPatch({ size: Math.min(48, b.size + 2) })} aria-label="Chữ to hơn"><Plus size={15} /></button>
+        <ColorChip value={b.color} onChange={(c) => onPatch({ color: c })} title="Màu chữ" quick={settings.penColors} className="tb-color">
+          <span className="tb-a" style={{ color: b.color, borderBottomColor: b.color }}>A</span>
+        </ColorChip>
+        <ColorChip value={b.bg ?? ""} onChange={(c) => onPatch({ bg: c })} title="Màu nền (tô sáng)" quick={settings.highlightColors} onClear={() => onPatch({ bg: undefined })} className="tb-color">
+          <Highlighter size={15} /><span className="tb-dot" style={{ background: b.bg || "transparent" }} />
+        </ColorChip>
+        <button className={b.bold ? "on" : ""} onMouseDown={(e) => e.preventDefault()} onClick={() => onPatch({ bold: !b.bold })} aria-label="Chữ đậm" title="Chữ đậm"><Bold size={15} /></button>
         <button onMouseDown={(e) => e.preventDefault()} onClick={onRemove} aria-label="Xóa hộp chữ"><Trash2 size={15} /></button>
         <button onMouseDown={(e) => e.preventDefault()} onClick={onDone}>Xong</button>
       </div>
       <textarea ref={ta} value={text} rows={1} placeholder="Gõ chữ…" spellCheck style={{ ...font, width: "100%" }}
         onChange={(e) => commitText(e.target.value)}
-        onBlur={(e) => { if (!(e.relatedTarget as HTMLElement | null)?.closest?.(".tb-tools")) onDone(); }}
+        onBlur={(e) => { const r = e.relatedTarget as HTMLElement | null; if (!r?.closest?.(".tb-tools, .color-pop") && !document.querySelector(".color-pop")) onDone(); }}
         onKeyDown={(e) => { if (e.key === "Escape") onDone(); }} />
       <span className="tb-width" onPointerDown={down("width")} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Kéo để đổi độ rộng" title="Kéo để đổi độ rộng" />
     </div>

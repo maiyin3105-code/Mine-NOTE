@@ -128,6 +128,37 @@ export interface TextBox {
   text: string;
   size: number; // font size in px on an 800px-wide page
   color: string;
+  /** Background (highlight) colour behind the text; missing = none. */
+  bg?: string;
+  bold?: boolean;
+}
+
+/** A picture placed anywhere on a page (position & width normalised by page width). */
+export interface PageImage {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  /** Height / width of the picture. */
+  ar: number;
+  src: string; // data URL (JPEG/PNG)
+  createdAt: number;
+}
+
+/** A data table placed anywhere on a page (position & width normalised by page width). */
+export interface PageTable {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  rows: string[][];
+  /** First row drawn as a header. */
+  header: boolean;
+  /** Header / border accent colour. */
+  accent: string;
+  /** Text colour. */
+  color?: string;
+  createdAt: number;
 }
 
 export interface PageAnnotations {
@@ -167,6 +198,10 @@ export interface NotebookPage {
   strokes: Stroke[];
   boxes?: TextBox[];
   notes?: StickyNote[];
+  /** Pictures placed anywhere on the page (both typing and handwriting modes). */
+  images?: PageImage[];
+  /** Tables placed anywhere on the page. */
+  tables?: PageTable[];
   height: number; // logical height (width is fixed at 800)
   cornellCue?: string;
   cornellSummary?: string;

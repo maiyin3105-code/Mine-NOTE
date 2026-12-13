@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Pen, PenTool, Pencil, Brush, Highlighter, Eraser, Lasso, Ruler, Plus, Type } from "lucide-react";
+import { Pen, PenTool, Pencil, Brush, Highlighter, Eraser, Lasso, Ruler, Type } from "lucide-react";
 import { useSettings } from "@/lib/settings";
 import { PENS, penSpec, setRuler, toggleRuler, useRuler } from "@/lib/ink";
 import type { PenKind } from "@/lib/types";
 import EraserOptions from "./EraserOptions";
+import { SpectrumButton } from "./ColorPicker";
 import { isPen, type InkTool } from "./InkLayer";
 
 const ICONS: Record<PenKind, typeof Pen> = { pen: Pen, fountain: PenTool, pencil: Pencil, marker: Brush, highlighter: Highlighter };
@@ -49,7 +50,6 @@ export default function InkToolbar({ tool, setTool, brushes, hide = () => false 
   const tb = settings.textBox ?? { size: 20, color: settings.penColors[0] };
   const [pop, setPop] = useState<{ x: number; y: number } | null>(null);
   const sizeBtn = useRef<HTMLButtonElement>(null);
-  const colorInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => () => setRuler({ on: false }), []);
   useEffect(() => { if (!isPen(tool)) setPop(null); }, [tool]);
@@ -91,6 +91,8 @@ export default function InkToolbar({ tool, setTool, brushes, hide = () => false 
           {settings.penColors.map((c) => (
             <button key={c} className={`swatch ${tb.color === c ? "on" : ""}`} style={{ background: c }} onClick={() => update({ textBox: { ...tb, color: c } })} aria-label={`Màu chữ ${c}`} />
           ))}
+          {!settings.penColors.includes(tb.color) && <span className="swatch on" style={{ background: tb.color }} />}
+          <SpectrumButton value={tb.color} onChange={(c) => update({ textBox: { ...tb, color: c } })} title="Bảng màu chữ" quick={settings.penColors} />
           <div className="seg" style={{ marginLeft: 4 }}>
             {[{ v: 16, l: "Nhỏ" }, { v: 20, l: "Vừa" }, { v: 26, l: "Lớn" }, { v: 34, l: "Rất lớn" }].map((o) => (
               <button key={o.v} className={tb.size === o.v ? "on" : ""} onClick={() => update({ textBox: { ...tb, size: o.v } })}>{o.l}</button>
@@ -105,8 +107,7 @@ export default function InkToolbar({ tool, setTool, brushes, hide = () => false 
             <button key={c} className={`swatch ${b.color === c ? "on" : ""}`} style={{ background: c }} onClick={() => brushes.set(tool, { color: c })} aria-label={`Màu ${c}`} />
           ))}
           {!palette.includes(b.color) && <span className="swatch on" style={{ background: b.color }} />}
-          <button className="btn icon small ghost" onClick={() => colorInput.current?.click()} aria-label="Màu khác" title="Màu khác"><Plus size={16} /></button>
-          <input ref={colorInput} type="color" hidden value={/^#[0-9a-f]{6}$/i.test(b.color) ? b.color : "#000000"} onChange={(e) => brushes.set(tool, { color: e.target.value })} />
+          <SpectrumButton value={b.color} onChange={(c) => brushes.set(tool, { color: c })} title={tool === "highlighter" ? "Bảng màu dạ quang" : "Bảng màu bút"} quick={palette} />
           <button ref={sizeBtn} className={`btn icon small ${pop ? "on" : "ghost"}`} onClick={() => (pop ? setPop(null) : openPop(sizeBtn.current))} aria-label="Cỡ nét và độ trong" title="Cỡ nét và độ trong">
             <span style={{ width: Math.min(22, 4 + penSpec(tool).sizes.indexOf(b.size) * 4 + 2), height: Math.min(22, 4 + penSpec(tool).sizes.indexOf(b.size) * 4 + 2), borderRadius: "50%", background: b.color, opacity: b.opacity, display: "block", outline: "1px solid var(--line-strong)" }} />
           </button>

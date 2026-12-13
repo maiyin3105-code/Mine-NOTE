@@ -1,7 +1,8 @@
 "use client";
 import { RotateCcw } from "lucide-react";
 import { useSettings, defaultSettings } from "@/lib/settings";
-import { COVERS, TEMPLATES } from "@/lib/notebooks";
+import { TEMPLATES } from "@/lib/notebooks";
+import CoverPicker from "@/components/CoverPicker";
 import { Cover } from "@/components/shared";
 import { Toggle } from "@/components/ui";
 import { Row, ColorField } from "./Row";
@@ -21,7 +22,6 @@ const PAPERS: { id: string; name: string; color: string }[] = [
 
 export default function NotebookPrefs() {
   const { settings: s, update } = useSettings();
-  const custom = s.defaultCover.startsWith("custom:");
   const setArr = (key: "penColors" | "highlightColors", i: number, v: string) => { const a = [...s[key]]; a[i] = v; update({ [key]: a }); };
 
   return (
@@ -32,15 +32,7 @@ export default function NotebookPrefs() {
         <div className="row wrap" style={{ gap: 18, alignItems: "flex-start" }}>
           <div style={{ width: 120 }}><Cover nb={{ title: "Sổ tay mới", cover: s.defaultCover }} /></div>
           <div className="grow col" style={{ gap: 10, minWidth: 240 }}>
-            <div className="row wrap" style={{ gap: 8 }}>
-              {COVERS.map((c) => (
-                <button key={c.id} title={c.name} aria-label={`Bìa ${c.name}`} onClick={() => update({ defaultCover: c.id })}
-                  style={{ width: 40, height: 54, borderRadius: "3px 8px 8px 3px", background: c.bg, border: s.defaultCover === c.id ? "2px solid var(--ink)" : "1px solid var(--line)", cursor: "pointer" }} />
-              ))}
-            </div>
-            <Row title="Màu bìa riêng">
-              <ColorField label="Màu bìa riêng" value={custom ? s.defaultCover.slice(7) : "#7a5c8a"} onChange={(v) => update({ defaultCover: `custom:${v}` })} />
-            </Row>
+            <CoverPicker value={s.defaultCover} onChange={(c) => update({ defaultCover: c })} />
           </div>
         </div>
         <div className="field-title" style={{ marginTop: 18 }}>Mẫu trang</div>

@@ -5,7 +5,7 @@ import type { InkPoint, PenKind, Stroke } from "@/lib/types";
 import { uid } from "@/lib/db";
 import { getClip, rulerEdgeNear, setClip, strokeOpacity, useClip } from "@/lib/ink";
 
-export type InkTool = "none" | PenKind | "eraser" | "lasso" | "text" | "sticky";
+export type InkTool = "none" | PenKind | "eraser" | "lasso" | "text" | "sticky" | "select";
 export const isPen = (t: InkTool | string): t is PenKind => t === "pen" || t === "fountain" || t === "pencil" || t === "marker" || t === "highlighter";
 
 interface Props {

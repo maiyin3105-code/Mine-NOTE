@@ -6,10 +6,11 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Plus, Search, Star, Folder as FolderIcon, FolderPlus, MoreHorizontal, Copy, Trash2, Pencil, BookOpen } from "lucide-react";
 import { useSettings } from "@/lib/settings";
 import { db } from "@/lib/db";
-import { COVERS, TEMPLATES, createNotebook, deleteNotebook, duplicateNotebook } from "@/lib/notebooks";
+import { TEMPLATES, createNotebook, deleteNotebook, duplicateNotebook } from "@/lib/notebooks";
 import type { Notebook, TemplateKind } from "@/lib/types";
 import { Empty, Modal, timeAgo } from "@/components/ui";
 import { Cover, NewFolderModal } from "@/components/shared";
+import CoverPicker from "@/components/CoverPicker";
 
 export default function BooksPage() {
   const router = useRouter();
@@ -151,15 +152,7 @@ function NotebookModal({ open, onClose, onSave, initial, folders }: { open: bool
         <div className="col" style={{ gap: 14 }}>
           <label className="field">Tên sổ tay<input className="input" autoFocus value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Ví dụ: Tài chính doanh nghiệp" /></label>
           <div className="field">Bìa
-            <div className="row wrap" style={{ gap: 8 }}>
-              {COVERS.map((c) => (
-                <button key={c.id} title={c.name} onClick={() => setF({ ...f, cover: c.id })}
-                  style={{ width: 38, height: 50, borderRadius: "3px 8px 8px 3px", background: c.bg, border: f.cover === c.id ? "2px solid var(--ink)" : "1px solid var(--line)", cursor: "pointer" }} />
-              ))}
-              <label title="Chọn màu bìa riêng" style={{ width: 38, height: 50, borderRadius: "3px 8px 8px 3px", border: f.cover.startsWith("custom:") ? "2px solid var(--ink)" : "1px dashed var(--line-strong)", cursor: "pointer", position: "relative", overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", background: f.cover.startsWith("custom:") ? f.cover.slice(7) : "conic-gradient(#c98f9a, #c5a66d, #8e9b80, #5f7a88, #8a7aa8, #c98f9a)" }}>
-                <input type="color" value={f.cover.startsWith("custom:") ? f.cover.slice(7) : "#7a5c8a"} onChange={(e) => setF({ ...f, cover: `custom:${e.target.value}` })} style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer" }} aria-label="Màu bìa riêng" />
-              </label>
-            </div>
+            <CoverPicker value={f.cover} onChange={(cover) => setF({ ...f, cover })} />
           </div>
           <div className="field">Mẫu trang mặc định
             <div className="grid g3" style={{ gap: 8 }}>

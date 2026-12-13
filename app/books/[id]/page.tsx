@@ -15,10 +15,13 @@ import {
   Plus, Keyboard, PenLine, Undo2, Redo2, Bold, Italic, Underline as UIcon, Heading1, Heading2, Heading3,
   List, ListOrdered, Quote, Table as TableIcon, ImagePlus, Highlighter as Hl, Copy, Trash2, Pencil, ChevronUp, ChevronDown,
   PanelLeft, Search, StickyNote as StickyIcon, ZoomIn, ZoomOut, Maximize2, Minimize2, Download, X, Rows3, Columns3, Strikethrough, AlignLeft, AlignCenter,
+  MousePointer2, Type, Baseline,
 } from "lucide-react";
 import { db } from "@/lib/db";
 import { addPage, duplicatePage, renumber, TEMPLATES, PAPER_W } from "@/lib/notebooks";
-import type { NotebookPage, Stroke, TemplateKind, TextBox } from "@/lib/types";
+import type { NotebookPage, PageImage, PageTable, Stroke, TemplateKind, TextBox } from "@/lib/types";
+import ObjectLayer, { newTable, readImage } from "@/components/ObjectLayer";
+import { ColorChip, SpectrumButton } from "@/components/ColorPicker";
 import TextBoxLayer, { focusBox } from "@/components/TextBoxLayer";
 import StickyLayer, { onNote, STICKY_COLORS, STICKY_W, type StickyEffect } from "@/components/StickyLayer";
 import { flushSync } from "react-dom";
@@ -40,6 +43,8 @@ const baseExtensions = () => [
   Table.configure({ resizable: false }), TableRow, TableHeader, TableCell,
   TextAlign.configure({ types: ["heading", "paragraph"] }),
 ];
+
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>");
 
 function pageHtml(p: NotebookPage) {
   if (!p.content) return "";
@@ -107,7 +112,7 @@ export default function NotebookPageView() {
     await renumber(nb.id);
   };
   const exportHtml = () => {
-    const body = pages.map((p) => `<section><h1>${p.title}</h1>${p.cornellCue ? `<p><b>Gợi ý:</b> ${p.cornellCue}</p>` : ""}${pageHtml(p)}${p.cornellSummary ? `<p><b>Tóm tắt:</b> ${p.cornellSummary}</p>` : ""}${p.strokes.length ? `<p><i>(Trang có ${p.strokes.length} nét viết tay — xem trong ứng dụng)</i></p>` : ""}</section>`).join("<hr/>");
+    const body = pages.map((p) => `<section><h1>${p.title}</h1>${p.cornellCue ? `<p><b>Gợi ý:</b> ${p.cornellCue}</p>` : ""}${pageHtml(p)}${(p.tables ?? []).map((t) => `<table>${t.rows.map((r, i) => `<tr>${r.map((c) => (t.header && i === 0 ? `<th>${esc(c)}</th>` : `<td>${esc(c)}</td>`)).join("")}</tr>`).join("")}</table>`).join("")}${(p.images ?? []).map((im) => `<p><img src="${im.src}" style="max-width:100%;width:${Math.round(im.w * 100)}%"></p>`).join("")}${p.cornellSummary ? `<p><b>Tóm tắt:</b> ${p.cornellSummary}</p>` : ""}${p.strokes.length ? `<p><i>(Trang có ${p.strokes.length} nét viết tay — xem trong ứng dụng)</i></p>` : ""}</section>`).join("<hr/>");
     const blob = new Blob([`<!doctype html><meta charset="utf-8"><title>${nb.title}</title><style>body{font-family:Georgia,serif;max-width:760px;margin:40px auto;line-height:1.7;color:#3a2620}h1{font-size:1.6em}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:4px 8px}</style><h1>${nb.title}</h1>${body}`], { type: "text/html" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -195,6 +200,14 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   const [boxes, setBoxesState] = useState<TextBox[]>(page.boxes ?? []);
   const [editingBox, setEditingBox] = useState<string | null>(null);
   const [notes, setNotesState] = useState<StickyNote[]>(page.notes ?? []);
+  const [images, setImagesState] = useState<PageImage[]>(page.images ?? []);
+  const [tables, setTablesState] = useState<PageTable[]>(page.tables ?? []);
+  const [selObj, setSelObjState] = useState<string | null>(null);
+  const [objBottom, setObjBottom] = useState(0);
+  /** Where the next picture / table goes: just below what was written or typed last (normalised by page width). */
+  const anchor = useRef<{ x: number; y: number } | null>(null);
+  const deselectedAt = useRef(0);
+  const paperRef = useRef<HTMLDivElement>(null);
   const [minH, setMinH] = useState(page.height);
   const [contentH, setContentH] = useState(page.height);
   const [stageW, setStageW] = useState(800);
@@ -238,7 +251,7 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
     immediatelyRender: false,
     extensions: [
       ...baseExtensions(),
-      Placeholder.configure({ placeholder: "Bắt đầu ghi chép… (hoặc chuyển sang Viết tay để dùng Apple Pencil)" }),
+      Placeholder.configure({ placeholder: "Bắt đầu ghi chép… hoặc chạm vào chỗ trống bất kỳ trên trang để gõ ở đó" }),
     ],
     content: (page.content as object | string) || "",
     editorProps: { attributes: { class: "nb-editor", spellcheck: "true" } },
@@ -266,9 +279,18 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   }, [editor]);
 
   const k = Math.min(1.3, Math.max(0.4, (stageW - 32) / PAPER_W)) * zoom;
-  const H = Math.max(minH, contentH + (template === "cornell" ? 190 : 0));
+  const H = Math.max(minH, contentH + (template === "cornell" ? 190 : 0), objBottom ? objBottom + 120 : 0);
 
   const setInk = (s: Stroke[]) => {
+    // remember where the pen was last, so a picture inserted next lands right there
+    if (s.length > strokes.length) {
+      const last = s[s.length - 1];
+      if (last?.points.length) {
+        let minX = 1, maxY = 0;
+        for (const q of last.points) { if (q.x < minX) minX = q.x; if (q.y > maxY) maxY = q.y; }
+        anchor.current = { x: Math.max(0.03, minX), y: maxY + 0.02 };
+      }
+    }
     undo.current.push(strokes);
     redo.current = [];
     setStrokes(s);
@@ -282,6 +304,7 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   const addBox = (x: number, y: number) => {
     const tb = settings.textBox ?? { size: 20, color: settings.penColors[0] };
     const b: TextBox = { id: uid(), x: +x.toFixed(4), y: +Math.max(0, y - (tb.size / 800) * 0.75).toFixed(4), w: +Math.max(0.15, Math.min(0.6, 0.96 - x)).toFixed(4), text: "", size: tb.size, color: tb.color };
+    anchor.current = { x: b.x, y: b.y + (tb.size * 1.6) / 800 };
     // render the box right away and focus it inside the same tap, so the iPad keyboard opens
     flushSync(() => { setBoxesState((prev) => [...prev, b]); setEditingBox(b.id); });
     focusBox(b.id);
@@ -300,21 +323,96 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   /** Gõ phím: a tap on empty paper (not on typed text) starts a text box right there. */
   const paperTap = (e: React.MouseEvent<HTMLDivElement>) => {
     if (mode !== "type") return;
+    if (Date.now() - deselectedAt.current < 450) return; // that tap only put a picture or table down
     const t = e.target as HTMLElement;
-    if (t.closest(".ProseMirror, .tb-box, .paper-note, textarea, input, button, .cornell-cue, .cornell-sum")) return;
+    if (t.closest(".ProseMirror, .tb-box, .paper-note, .obj, textarea, input, button, .cornell-cue, .cornell-sum")) return;
     const r = e.currentTarget.getBoundingClientRect();
     addBox((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.width);
   };
 
-  const insertImage = async (file: File) => {
-    const bmp = await createImageBitmap(file);
-    const scale = Math.min(1, 1200 / bmp.width);
-    const c = document.createElement("canvas");
-    c.width = Math.round(bmp.width * scale);
-    c.height = Math.round(bmp.height * scale);
-    c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
-    editor?.chain().focus().setImage({ src: c.toDataURL("image/jpeg", 0.85) }).run();
+  const setSelObj = (id: string | null) => { if (!id) deselectedAt.current = Date.now(); setSelObjState(id); };
+  const setImages = (l: PageImage[]) => { setImagesState(l); queue({ images: l }); };
+  const setTables = (l: PageTable[]) => { setTablesState(l); queue({ tables: l }); };
+
+  /** The spot where a new picture / table goes, in page units (x, y normalised by page width). */
+  const placeSpot = (): { x: number; y: number; caret?: boolean } => {
+    const paper = paperRef.current;
+    const main = document.getElementById("nb-main");
+    if (!paper || !main) return { x: 0.08, y: 0.08 };
+    const pr = paper.getBoundingClientRect();
+    const mr = main.getBoundingClientRect();
+    const toPage = (cx: number, cy: number) => ({ x: (cx - pr.left) / pr.width, y: (cy - pr.top) / pr.width });
+    const visTop = toPage(0, Math.max(mr.top, pr.top)).y;
+    const visBottom = toPage(0, mr.bottom).y;
+    // typing in the main text: right under the line with the caret, at the text's left margin
+    if (mode === "type" && editor && editor.isFocused) {
+      try {
+        const c = editor.view.coordsAtPos(editor.state.selection.to);
+        const left = editor.view.dom.getBoundingClientRect().left;
+        const p = toPage(left, c.bottom);
+        return { x: Math.min(Math.max(0.04, p.x), 0.6), y: p.y + 0.006, caret: true };
+      } catch { /* fall through */ }
+    }
+    // just below what was written or typed last, if it is on screen
+    const a = anchor.current;
+    if (a && a.y > visTop - 0.02 && a.y < visBottom - 0.05) return { x: Math.min(Math.max(0.04, a.x), 0.6), y: a.y };
+    // otherwise near the top of what is visible
+    return { x: 0.08, y: Math.max(0.06, visTop + (visBottom - visTop) * 0.2) };
   };
+
+  /** After placing something at the caret, leave empty lines under it so typing carries on below the picture / table. */
+  const makeRoom = (fromY: number, toY: number) => {
+    if (!editor) return;
+    const lines = Math.max(1, Math.ceil(((toY - fromY) * PAPER_W) / settings.lineGap) + 1);
+    const end = editor.state.selection.$to.end();
+    editor.chain().focus().setTextSelection(end).insertContent(Array.from({ length: lines }, () => ({ type: "paragraph" }))).run();
+  };
+
+  /** Spot taken when the picture button is pressed (the file picker takes the focus away from the text). */
+  const pendingSpot = useRef<ReturnType<typeof placeSpot> | null>(null);
+  const pickImages = () => { pendingSpot.current = placeSpot(); imgInput.current?.click(); };
+
+  const insertImages = async (files: File[]) => {
+    const spot = pendingSpot.current ?? placeSpot();
+    pendingSpot.current = null;
+    let { x, y } = spot;
+    const added: PageImage[] = [];
+    for (const file of files) {
+      try {
+        const { src, ar } = await readImage(file);
+        const w = +Math.min(0.42, 0.42 / ar, 0.96 - x).toFixed(4);
+        added.push({ id: uid(), x: +x.toFixed(4), y: +y.toFixed(4), w: Math.max(0.12, w), ar, src, createdAt: Date.now() });
+        // the next picture goes beside this one when it fits, otherwise below
+        if (x + w * 2 + 0.02 < 0.97) x = x + w + 0.02;
+        else { x = spot.x; y = y + Math.max(...added.filter((im) => Math.abs(im.y - y) < 1e-6).map((im) => im.w * im.ar)) + 0.02; }
+      } catch { alert(`Không mở được ảnh “${file.name}”.`); }
+    }
+    if (!added.length) return;
+    const bottom = Math.max(...added.map((im) => im.y + im.w * im.ar));
+    anchor.current = { x: spot.x, y: bottom + 0.02 };
+    setImages([...images, ...added]);
+    if (spot.caret) makeRoom(spot.y, bottom + 0.01);
+    if (mode === "write") setTool("select");
+    setSelObjState(added[added.length - 1].id);
+  };
+
+  const insertTable = () => {
+    const { x, y, caret } = placeSpot();
+    const t = newTable(x, y);
+    anchor.current = { x, y: y + 0.2 };
+    setTables([...tables, t]);
+    if (caret) makeRoom(y, y + 0.15); // a new 3×3 table is about 120px tall
+    if (mode === "write") setTool("select");
+    setSelObjState(t.id);
+  };
+
+  /** A text box at the spot where you are working (same as tapping empty paper). */
+  const insertTextBox = () => {
+    const { x, y } = placeSpot();
+    addBox(Math.min(x, 0.8), y + 0.02);
+  };
+
+  const objectsLive = mode === "type" || tool === "select";
 
   return (
     <div>
@@ -327,10 +425,13 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
             <button className={mode === "write" ? "on" : ""} onClick={() => setMode("write")}><PenLine size={15} style={{ verticalAlign: -3 }} /> Viết tay</button>
           </div>
           <span className="sep" />
-          {mode === "type" ? <FormatBar editor={editor} onImage={() => imgInput.current?.click()} /> : (
+          {mode === "type" ? <FormatBar editor={editor} onImage={pickImages} onTable={insertTable} onTextBox={insertTextBox} /> : (
             <>
               <InkToolbar tool={tool} setTool={setTool} brushes={brushes} />
               <button className={`btn icon small ${tool === "sticky" ? "on" : "ghost"}`} onClick={() => setTool("sticky")} aria-label="Giấy nhớ" title="Giấy nhớ: chạm vào trang để dán một tờ giấy nhớ"><StickyIcon size={18} /></button>
+              <button className={`btn icon small ${tool === "select" ? "on" : "ghost"}`} onClick={() => setTool("select")} aria-label="Chọn & di chuyển" title="Chọn & di chuyển ảnh, bảng, hộp chữ" aria-pressed={tool === "select"}><MousePointer2 size={18} /></button>
+              <button className="btn icon small ghost" onClick={pickImages} aria-label="Chèn ảnh" title="Chèn ảnh ngay chỗ đang viết (chọn được nhiều ảnh)"><ImagePlus size={18} /></button>
+              <button className="btn icon small ghost" onClick={insertTable} aria-label="Chèn bảng" title="Chèn bảng số liệu ngay chỗ đang viết"><TableIcon size={18} /></button>
               <span className="sep" />
               <button className="btn icon small ghost" onClick={inkUndo} disabled={!undo.current.length} aria-label="Hoàn tác"><Undo2 size={18} /></button>
               <button className="btn icon small ghost" onClick={inkRedo} disabled={!redo.current.length} aria-label="Làm lại"><Redo2 size={18} /></button>
@@ -351,11 +452,11 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
           <span className="tiny muted" style={{ padding: "0 6px", minWidth: 70 }}>{saved ? "Đã lưu ✓" : "Đang lưu…"}</span>
         </div>
       </div>
-      <input ref={imgInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) insertImage(f); e.target.value = ""; }} />
+      <input ref={imgInput} type="file" accept="image/*" multiple hidden onChange={(e) => { const fs = Array.from(e.target.files ?? []); if (fs.length) insertImages(fs); e.target.value = ""; }} />
 
       <div className="nb-stage" ref={stageRef}>
         <div style={{ width: PAPER_W * k, height: H * k, position: "relative" }}>
-          <div className={`nb-paper ${template === "cornell" ? "cornell" : ""}`} style={{ height: H, transform: `scale(${k})`, ["--line-gap" as string]: `${settings.lineGap}px` }} onClick={paperTap}>
+          <div ref={paperRef} className={`nb-paper ${template === "cornell" ? "cornell" : ""}`} style={{ height: H, transform: `scale(${k})`, ["--line-gap" as string]: `${settings.lineGap}px` }} onClick={paperTap}>
             <PaperBg kind={template} h={H} gap={settings.lineGap} />
             {template === "cornell" && (
               <>
@@ -366,16 +467,18 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
             <div className="nb-text" ref={textRef} style={{ paddingLeft: template === "study" ? 76 : undefined, minHeight: minH - (template === "cornell" ? 190 : 0) }}>
               <EditorContent editor={editor} />
             </div>
+            <ObjectLayer images={images} tables={tables} unit={PAPER_W} screenW={PAPER_W * k} interactive={objectsLive}
+              selected={selObj} setSelected={setSelObj} onImages={setImages} onTables={setTables} onExtent={setObjBottom} />
             <InkLayer
-              width={PAPER_W * k} height={H * k} strokes={strokes} tool={mode === "write" ? tool : "none"}
+              width={PAPER_W * k} height={H * k} strokes={strokes} tool={mode === "write" && tool !== "select" ? tool : "none"}
               {...inkProps(tool, brushes)}
               penOnly={settings.penOnly} onChange={setInk}
               tapMode={mode === "write" && (tool === "text" || tool === "sticky")} onTap={(x, y) => (tool === "sticky" ? addSticky(x, y) : addBox(x, y))}
               eraserRadius={ERASER_SIZES[settings.eraserSize]?.r} eraserMode={settings.eraserMode} scrollEl={() => document.getElementById("nb-main")}
             />
-            <StickyLayer notes={notes} unit={PAPER_W} screenW={PAPER_W * k} interactive={mode === "type" || tool === "sticky" || tool === "text"}
+            <StickyLayer notes={notes} unit={PAPER_W} screenW={PAPER_W * k} interactive={mode === "type" || tool === "sticky" || tool === "text" || tool === "select"}
               onChange={setNotes} confirmDelete={(n) => !strokes.some((st) => onNote(st, { x: n.x, y: n.y, w: n.w ?? STICKY_W, h: n.h ?? STICKY_W })) || confirm("Xóa giấy nhớ này cùng chữ viết tay trên nó?")} />
-            <TextBoxLayer boxes={boxes} unit={PAPER_W} screenW={PAPER_W * k} interactive={mode === "type" || tool === "text"}
+            <TextBoxLayer boxes={boxes} unit={PAPER_W} screenW={PAPER_W * k} interactive={mode === "type" || tool === "text" || tool === "select"}
               editing={editingBox} setEditing={setEditingBox} onChange={setBoxes} />
           </div>
         </div>
@@ -383,13 +486,17 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
           <button className="btn small" onClick={() => { const h = minH + 560; setMinH(h); queue({ height: h }); }}><Rows3 size={16} /> Thêm chỗ viết</button>
           <button className="btn small" onClick={onNewPage}><Plus size={16} /> Trang mới</button>
         </div>
-        {mode === "write" && settings.penOnly && <p className="tiny muted" style={{ marginTop: 10 }}>Bút để viết, ngón tay để cuộn.</p>}
+        {mode === "write" && settings.penOnly && tool !== "select" && <p className="tiny muted" style={{ marginTop: 10 }}>Bút để viết, ngón tay để cuộn.</p>}
+        {mode === "write" && tool === "select" && <p className="tiny muted" style={{ marginTop: 10 }}>Đang ở chế độ chọn: chạm vào ảnh, bảng hoặc hộp chữ để di chuyển, đổi cỡ. Chọn lại bút để viết tiếp.</p>}
+        {mode === "type" && <p className="tiny muted" style={{ marginTop: 10 }}>Chạm vào chỗ trống bất kỳ trên trang để gõ chữ ở đó. Ảnh và bảng chèn vào ngay chỗ bạn đang gõ hoặc viết, kéo để đặt đâu cũng được.</p>}
       </div>
     </div>
   );
 }
 
-function FormatBar({ editor, onImage }: { editor: Editor | null; onImage: () => void }) {
+const TEXT_COLORS = ["#4b3028", "#526b79", "#a35d44", "#4d6340", "#8a6a2f", "#c2185b", "#7b1fa2", "#1565c0", "#00897b", "#ef6c00"];
+
+function FormatBar({ editor, onImage, onTable, onTextBox }: { editor: Editor | null; onImage: () => void; onTable: () => void; onTextBox: () => void }) {
   const { settings } = useSettings();
   const HL_COLORS = settings.highlightColors;
   const show = (g: string) => !settings.hiddenNotebookTools.includes(g);
@@ -425,6 +532,10 @@ function FormatBar({ editor, onImage }: { editor: Editor | null; onImage: () => 
           <span style={{ display: "inline-flex", width: 22, height: 22, borderRadius: 6, background: col, alignItems: "center", justifyContent: "center" }}><Hl size={14} color="#3a2620" /></span>
         </B>
       ))}
+      {show("highlight") && (
+        <SpectrumButton value={(editor.getAttributes("highlight").color as string) || HL_COLORS[0]} title="Bảng màu tô sáng" quick={HL_COLORS}
+          onChange={(col) => editor.chain().setHighlight({ color: col }).run()} onClear={() => editor.chain().focus().unsetHighlight().run()} />
+      )}
       {show("size") && <>
       <select className="select" style={{ width: 78, minHeight: 36, fontSize: 14, padding: "0 22px 0 8px" }} aria-label="Cỡ chữ"
         value={(editor.getAttributes("textStyle").fontSize as string) || ""}
@@ -432,13 +543,15 @@ function FormatBar({ editor, onImage }: { editor: Editor | null; onImage: () => 
         <option value="">Cỡ</option><option value="15px">Nhỏ</option><option value="18px">Vừa</option><option value="22px">Lớn</option><option value="28px">Rất lớn</option>
       </select>
       </>}
-      {show("color") && <>
-      <select className="select" style={{ width: 70, minHeight: 36, fontSize: 14, padding: "0 22px 0 8px" }} aria-label="Màu chữ"
-        value={(editor.getAttributes("textStyle").color as string) || ""}
-        onChange={(e) => (e.target.value ? c().setColor(e.target.value).run() : c().unsetColor().run())}>
-        <option value="">Màu</option><option value="#4b3028">Nâu</option><option value="#526b79">Xanh</option><option value="#a35d44">Đỏ</option><option value="#4d6340">Lục</option><option value="#8a6a2f">Vàng</option>
-      </select>
-      </>}
+      {show("color") && (() => {
+        const cur = (editor.getAttributes("textStyle").color as string) || "";
+        return (
+          <ColorChip value={cur} title="Màu chữ (bảng phổ màu)" quick={[...settings.penColors, ...TEXT_COLORS]} className="btn icon small ghost"
+            onChange={(col) => editor.chain().setColor(col).run()} onClear={() => editor.chain().focus().unsetColor().run()}>
+            <span className="fmt-color"><Baseline size={17} /><span style={{ background: cur || "#2f201b" }} /></span>
+          </ColorChip>
+        );
+      })()}
       {show("lists") && <>
       <B on={editor.isActive("bulletList")} run={() => c().toggleBulletList().run()} label="Danh sách"><List size={18} /></B>
       <B on={editor.isActive("orderedList")} run={() => c().toggleOrderedList().run()} label="Danh sách số"><ListOrdered size={18} /></B>
@@ -447,7 +560,8 @@ function FormatBar({ editor, onImage }: { editor: Editor | null; onImage: () => 
       {show("align") && <>
       <B on={editor.isActive({ textAlign: "center" })} run={() => c().setTextAlign(editor.isActive({ textAlign: "center" }) ? "left" : "center").run()} label="Căn giữa">{editor.isActive({ textAlign: "center" }) ? <AlignCenter size={17} /> : <AlignLeft size={17} />}</B>
       </>}
-      {show("table") && <B run={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} label="Chèn bảng"><TableIcon size={17} /></B>}
+      <B run={onTextBox} label="Hộp chữ: gõ ở chỗ bất kỳ trên trang"><Type size={17} /></B>
+      {show("table") && <B run={onTable} label="Chèn bảng số liệu (kéo để đặt ở đâu cũng được)"><TableIcon size={17} /></B>}
       {inTable && (
         <>
           <B run={() => c().addRowAfter().run()} label="Thêm hàng"><Rows3 size={16} /></B>
@@ -455,7 +569,7 @@ function FormatBar({ editor, onImage }: { editor: Editor | null; onImage: () => 
           <B run={() => c().deleteTable().run()} label="Xóa bảng"><Trash2 size={16} /></B>
         </>
       )}
-      {show("image") && <B run={onImage} label="Chèn ảnh"><ImagePlus size={17} /></B>}
+      {show("image") && <B run={onImage} label="Chèn ảnh (chọn được nhiều ảnh, kéo để đặt ở đâu cũng được)"><ImagePlus size={17} /></B>}
       <B run={() => editor.chain().focus().undo().run()} label="Hoàn tác"><Undo2 size={17} /></B>
       <B run={() => editor.chain().focus().redo().run()} label="Làm lại"><Redo2 size={17} /></B>
     </div>

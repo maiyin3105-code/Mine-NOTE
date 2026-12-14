@@ -21,6 +21,7 @@ import { db } from "@/lib/db";
 import { addPage, duplicatePage, renumber, TEMPLATES, PAPER_W } from "@/lib/notebooks";
 import type { NotebookPage, PageImage, PageTable, Stroke, TemplateKind, TextBox } from "@/lib/types";
 import ObjectLayer, { newTable, readImage } from "@/components/ObjectLayer";
+import { exportNotebook, pageLabel } from "@/lib/exportNotebook";
 import { ColorChip, SpectrumButton } from "@/components/ColorPicker";
 import TextBoxLayer, { focusBox } from "@/components/TextBoxLayer";
 import StickyLayer, { onNote, STICKY_COLORS, STICKY_W, type StickyEffect } from "@/components/StickyLayer";
@@ -44,8 +45,6 @@ const baseExtensions = () => [
   TextAlign.configure({ types: ["heading", "paragraph"] }),
 ];
 
-const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>");
-
 function pageHtml(p: NotebookPage) {
   if (!p.content) return "";
   if (typeof p.content === "string") return p.content;
@@ -65,6 +64,8 @@ export default function NotebookPageView() {
   const [renaming, setRenaming] = useState<NotebookPage | null>(null);
   const [picking, setPicking] = useState(false);
   const [placeAt, setPlaceAt] = useState<"after" | "before" | "end">("after");
+  const [exporting, setExporting] = useState(false);
+  const { settings } = useSettings();
 
   useEffect(() => {
     if (!nb) return;
@@ -107,17 +108,16 @@ export default function NotebookPageView() {
   };
   const remove = async (p: NotebookPage) => {
     if (pages.length === 1) { alert("Sổ tay cần ít nhất một trang."); return; }
-    if (!confirm(`Xóa trang “${p.title}”?`)) return;
+    if (!confirm(`Xóa trang “${pageLabel(p, pages.indexOf(p))}”?`)) return;
     await db.pages.delete(p.id);
     await renumber(nb.id);
   };
-  const exportHtml = () => {
-    const body = pages.map((p) => `<section><h1>${p.title}</h1>${p.cornellCue ? `<p><b>Gợi ý:</b> ${p.cornellCue}</p>` : ""}${pageHtml(p)}${(p.tables ?? []).map((t) => `<table>${t.rows.map((r, i) => `<tr>${r.map((c) => (t.header && i === 0 ? `<th>${esc(c)}</th>` : `<td>${esc(c)}</td>`)).join("")}</tr>`).join("")}</table>`).join("")}${(p.images ?? []).map((im) => `<p><img src="${im.src}" style="max-width:100%;width:${Math.round(im.w * 100)}%"></p>`).join("")}${p.cornellSummary ? `<p><b>Tóm tắt:</b> ${p.cornellSummary}</p>` : ""}${p.strokes.length ? `<p><i>(Trang có ${p.strokes.length} nét viết tay — xem trong ứng dụng)</i></p>` : ""}</section>`).join("<hr/>");
-    const blob = new Blob([`<!doctype html><meta charset="utf-8"><title>${nb.title}</title><style>body{font-family:Georgia,serif;max-width:760px;margin:40px auto;line-height:1.7;color:#3a2620}h1{font-size:1.6em}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:4px 8px}</style><h1>${nb.title}</h1>${body}`], { type: "text/html" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${nb.title}.html`;
-    a.click();
+  const exportAll = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try { await exportNotebook(nb, pages, settings.lineGap, pageHtml); }
+    catch (e) { console.error(e); alert("Chưa xuất được sổ. Bạn thử lại nhé."); }
+    finally { setExporting(false); }
   };
 
   return (
@@ -138,7 +138,7 @@ export default function NotebookPageView() {
           {filtered.map((p) => (
             <div key={p.id} className={`pg ${p.id === page?.id ? "on" : ""}`} onClick={() => setCur(p.id)}>
               <span className="tiny muted" style={{ width: 18 }}>{pages.indexOf(p) + 1}</span>
-              <span className="grow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.title}</span>
+              <span className="grow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{pageLabel(p, pages.indexOf(p))}</span>
             </div>
           ))}
           {q && filtered.length === 0 && <p className="small muted">Không có trang nào khớp.</p>}
@@ -152,7 +152,7 @@ export default function NotebookPageView() {
                 <button className="btn small ghost grow" onClick={() => move(page, 1)}><ChevronDown size={15} /> Xuống</button>
               </div>
               <button className="btn small ghost danger" style={{ justifyContent: "flex-start", borderColor: "transparent" }} onClick={() => remove(page)}><Trash2 size={15} /> Xóa trang</button>
-              <button className="btn small ghost" style={{ justifyContent: "flex-start" }} onClick={exportHtml}><Download size={15} /> Xuất sổ (HTML)</button>
+              <button className="btn small ghost" style={{ justifyContent: "flex-start" }} onClick={exportAll} disabled={exporting}><Download size={15} /> {exporting ? "Đang xuất…" : "Xuất sổ (HTML)"}</button>
             </div>
           )}
         </aside>

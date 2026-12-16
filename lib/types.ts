@@ -142,6 +142,8 @@ export interface PageImage {
   /** Height / width of the picture. */
   ar: number;
   src: string; // data URL (JPEG/PNG)
+  /** Locked pictures stay put: no moving, resizing or deleting until unlocked. */
+  locked?: boolean;
   createdAt: number;
 }
 

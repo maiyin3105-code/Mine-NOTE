@@ -487,7 +487,7 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
           <button className="btn small" onClick={onNewPage}><Plus size={16} /> Trang mới</button>
         </div>
         {mode === "write" && settings.penOnly && tool !== "select" && <p className="tiny muted" style={{ marginTop: 10 }}>Bút để viết, ngón tay để cuộn.</p>}
-        {mode === "write" && tool === "select" && <p className="tiny muted" style={{ marginTop: 10 }}>Đang ở chế độ chọn: chạm vào ảnh, bảng hoặc hộp chữ để di chuyển, đổi cỡ. Chọn lại bút để viết tiếp.</p>}
+        {mode === "write" && tool === "select" && <p className="tiny muted" style={{ marginTop: 10 }}>Đang ở chế độ chọn: chạm vào ảnh, bảng hoặc hộp chữ để chọn. Ảnh chỉ di chuyển khi kéo nút có mũi tên, đổi cỡ bằng chấm ở góc hoặc chụm hai ngón; bấm ổ khoá để giữ ảnh cố định. Chọn lại bút để viết tiếp.</p>}
         {mode === "type" && <p className="tiny muted" style={{ marginTop: 10 }}>Chạm vào chỗ trống bất kỳ trên trang để gõ chữ ở đó. Ảnh và bảng chèn vào ngay chỗ bạn đang gõ hoặc viết, kéo để đặt đâu cũng được.</p>}
       </div>
     </div>

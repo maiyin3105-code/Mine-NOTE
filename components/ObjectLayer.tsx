@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Trash2, Copy, BringToFront, SendToBack, Move, Rows3, Columns3, Heading, Minus, Plus, Palette, Type } from "lucide-react";
+import { Trash2, Copy, BringToFront, SendToBack, Move, Lock, LockOpen, Rows3, Columns3, Heading, Minus, Plus, Palette, Type } from "lucide-react";
 import type { PageImage, PageTable } from "@/lib/types";
 import { uid } from "@/lib/db";
 import { ColorChip } from "./ColorPicker";
@@ -73,6 +73,7 @@ export default function ObjectLayer({ images, tables, unit, screenW, interactive
       const a = document.activeElement as HTMLElement | null;
       if (a && (a.isContentEditable || a.tagName === "INPUT" || a.tagName === "TEXTAREA")) return;
       if (e.key === "Delete" || e.key === "Backspace") {
+        if (images.some((i) => i.id === selected && i.locked)) return;
         if (images.some((i) => i.id === selected)) onImages(images.filter((i) => i.id !== selected));
         else if (tables.some((t) => t.id === selected)) onTables(tables.filter((t) => t.id !== selected));
         setSelected(null);
@@ -146,7 +147,8 @@ function useDrag(screenW: number, onEnd: (mode: "move" | "size", d: Drag) => voi
     const s = start.current;
     if (!s || s.id !== e.pointerId) return;
     const dx = (e.clientX - s.x) / screenW, dy = (e.clientY - s.y) / screenW;
-    if (Math.hypot(e.clientX - s.x, e.clientY - s.y) > 3) s.moved = true;
+    if (Math.hypot(e.clientX - s.x, e.clientY - s.y) > 6) s.moved = true;
+    if (!s.moved) return; // a tiny slip of the finger is not a move
     setDrag(s.mode === "move" ? { dx, dy, dw: 0 } : { dx: 0, dy: 0, dw: dx });
   };
   const up = (e: React.PointerEvent) => {
@@ -167,31 +169,81 @@ function ImageObj({ im, unit, screenW, ui, interactive, selected, onSelect, onPa
     if (mode === "move") onPatch({ x: +Math.min(0.98, Math.max(-0.5, im.x + d.dx)).toFixed(4), y: +Math.max(0, im.y + d.dy).toFixed(4) });
     else onPatch({ w: +Math.max(0.05, Math.min(1.2, im.w + d.dw)).toFixed(4) });
   });
+  // two fingers on a selected picture: pinch to make it bigger or smaller
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ d0: number; w0: number } | null>(null);
+  const [pw, setPw] = useState<number | null>(null);
+  const spread = () => { const [a, b] = [...touches.current.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const locked = !!im.locked;
+  const canEdit = selected && !locked;
+
   const x = (im.x + (drag?.dx ?? 0)) * unit, y = (im.y + (drag?.dy ?? 0)) * unit;
-  const w = Math.max(0.05, im.w + (drag?.dw ?? 0)) * unit;
+  const w = Math.max(0.05, pw ?? im.w + (drag?.dw ?? 0)) * unit;
   return (
-    <div data-obj={im.id} className={`obj obj-img ${selected ? "sel" : ""}`}
-      style={{ left: x, top: y, width: w, height: w * im.ar, pointerEvents: interactive ? "auto" : "none", touchAction: selected ? "none" : "manipulation", cursor: interactive ? (selected ? "move" : "pointer") : undefined }}
+    <div data-obj={im.id} className={`obj obj-img ${selected ? "sel" : ""} ${locked ? "locked" : ""}`}
+      style={{ left: x, top: y, width: w, height: w * im.ar, pointerEvents: interactive ? "auto" : "none", touchAction: canEdit ? "none" : "manipulation", cursor: interactive ? (canEdit ? "move" : "pointer") : undefined }}
       onPointerDown={(e) => {
         if (!interactive) return;
         e.stopPropagation();
-        if (!selected) { onSelect(); if (e.pointerType === "touch") return; }
-        down("move")(e);
+        if (e.pointerType === "mouse") {
+          // with a mouse, press and drag a picture straight away
+          if (!selected) onSelect();
+          if (!locked) down("move")(e);
+          return;
+        }
+        // finger or Apple Pencil: touching the picture never moves it; only two fingers resize a selected one
+        if (!canEdit || e.pointerType !== "touch") return;
+        touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        if (touches.current.size === 2) pinch.current = { d0: Math.max(10, spread()), w0: im.w };
       }}
-      {...handlers}
-      onClick={(e) => e.stopPropagation()}>
+      onPointerMove={(e) => {
+        if (touches.current.has(e.pointerId)) {
+          touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          const p = pinch.current;
+          if (p && touches.current.size === 2) setPw(Math.max(0.05, Math.min(1.2, p.w0 * (spread() / p.d0))));
+          return;
+        }
+        handlers.onPointerMove(e);
+      }}
+      onPointerUp={(e) => {
+        if (touches.current.delete(e.pointerId)) {
+          if (pinch.current && touches.current.size < 2) {
+            if (pw !== null && Math.abs(pw - im.w) > 0.005) onPatch({ w: +pw.toFixed(4) });
+            pinch.current = null;
+            setPw(null);
+          }
+          return;
+        }
+        handlers.onPointerUp(e);
+      }}
+      onPointerCancel={(e) => {
+        if (touches.current.delete(e.pointerId)) { pinch.current = null; setPw(null); return; }
+        handlers.onPointerCancel(e);
+      }}
+      onClick={(e) => { e.stopPropagation(); if (interactive && !selected) onSelect(); }}>
       <img src={im.src} alt="" draggable={false} />
       {selected && (
         <>
           <div className="obj-tools" style={{ transform: `scale(${ui})`, ...(im.x > 0.55 ? { left: "auto", right: 0, transformOrigin: "100% 100%" } : { transformOrigin: "0 100%" }) }}
             onPointerDown={(e) => e.stopPropagation()}>
-            <span className="obj-hint"><Move size={14} /> Kéo để di chuyển</span>
+            {locked
+              ? <span className="obj-hint"><Lock size={14} /> Đã khoá</span>
+              : <span className="obj-move-btn" onPointerDown={down("move")} {...handlers} title="Giữ và kéo để di chuyển ảnh"><Move size={15} /> Kéo</span>}
+            <button className={locked ? "on" : ""} onClick={() => onPatch({ locked: !locked })} aria-label={locked ? "Mở khoá ảnh" : "Khoá ảnh"} title={locked ? "Mở khoá để di chuyển, đổi cỡ" : "Khoá ảnh tại chỗ"}>
+              {locked ? <LockOpen size={15} /> : <Lock size={15} />}
+            </button>
             <button onClick={onDuplicate} aria-label="Nhân bản ảnh" title="Nhân bản"><Copy size={15} /></button>
             <button onClick={() => onFront(true)} aria-label="Đưa lên trên" title="Đưa lên trên"><BringToFront size={15} /></button>
             <button onClick={() => onFront(false)} aria-label="Đưa xuống dưới" title="Đưa xuống dưới"><SendToBack size={15} /></button>
-            <button onClick={onDelete} aria-label="Xóa ảnh" title="Xóa ảnh"><Trash2 size={15} /></button>
+            {!locked && <button onClick={onDelete} aria-label="Xóa ảnh" title="Xóa ảnh"><Trash2 size={15} /></button>}
           </div>
-          <span className="obj-corner" style={{ transform: `scale(${ui})` }} onPointerDown={down("size")} {...handlers} aria-label="Kéo để đổi cỡ ảnh" title="Kéo để đổi cỡ" />
+          {!locked && (
+            <>
+              <span className="obj-move" style={{ transform: `scale(${ui})` }} onPointerDown={down("move")} {...handlers} aria-label="Kéo để di chuyển ảnh" title="Kéo để di chuyển"><Move size={14} /></span>
+              <span className="obj-corner" style={{ transform: `scale(${ui})` }} onPointerDown={down("size")} {...handlers} aria-label="Kéo để đổi cỡ ảnh" title="Kéo để đổi cỡ" />
+            </>
+          )}
         </>
       )}
     </div>

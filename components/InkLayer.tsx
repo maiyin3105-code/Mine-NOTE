@@ -331,7 +331,14 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
   const lasso = useRef<InkPoint[] | null>(null);
   const snap = useRef<{ px: number; py: number; dx: number; dy: number } | null>(null);
   const [sel, setSel] = useState<{ ids: string[]; box: Box } | null>(null);
-  const [drag, setDrag] = useState<{ dx: number; dy: number } | null>(null);
+  // Moving a selection: the selected strokes are drawn once into a picture that is slid around while dragging,
+  // without React re-rendering or redrawing every stroke on each finger movement.
+  const [drag, setDragging] = useState(false);
+  const dragOff = useRef({ dx: 0, dy: 0 });
+  const dragImg = useRef<{ c: HTMLCanvasElement; x: number; y: number } | null>(null);
+  const dragDrawn = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const dragRaf = useRef(0);
+  const boxRef = useRef<HTMLDivElement>(null);
   const dragStart = useRef<{ x: number; y: number; id: number } | null>(null);
   const [pasteAt, setPasteAt] = useState<InkPoint | null>(null);
   const clip = useClip();
@@ -451,19 +458,10 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
   useEffect(() => {
     const ctx = ctxOf(liveRef.current);
     if (!ctx || cur.current || erasing.current || lasso.current) return;
+    if (drag) return; // the drag draws itself
     ctx.clearRect(0, 0, width, height);
     if (!sel) return;
-    const d = drag ?? { dx: 0, dy: 0 };
-    if (drag) {
-      const hide = new Set(sel.ids);
-      for (const s of strokesRef.current) if (hide.has(s.id)) drawStroke(ctx, shift(s, d.dx, d.dy), width);
-    }
-    ctx.save();
-    ctx.setLineDash([6, 5]);
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = "rgba(82,107,121,.9)";
-    ctx.strokeRect((sel.box.x + d.dx) * width, (sel.box.y + d.dy) * width, sel.box.w * width, sel.box.h * width);
-    ctx.restore();
+    outline(ctx, sel.box);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel, drag, width, height, visible]);
 
@@ -500,6 +498,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     const canvases = [baseRef.current, liveRef.current, hlRef.current];
     return () => {
       cancelAnimationFrame(raf.current);
+      cancelAnimationFrame(dragRaf.current);
       // iPad Safari holds on to canvas memory until it is shrunk; after many page changes that made everything slow
       for (const c of canvases) if (c) c.width = c.height = 0;
       liveCtx.current = null;
@@ -565,7 +564,10 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     }
     const lp = lasso.current;
     if (lp) {
-      ctx.clearRect(0, 0, width, height);
+      // the loop only grows, so wiping the area it covers now also wipes the last frame
+      let a = Infinity, b = Infinity, c2 = -Infinity, d = -Infinity;
+      for (const q of lp) { if (q.x < a) a = q.x; if (q.x > c2) c2 = q.x; if (q.y < b) b = q.y; if (q.y > d) d = q.y; }
+      ctx.clearRect(a * width - 6, b * width - 6, (c2 - a) * width + 12, (d - b) * width + 12);
       ctx.save();
       ctx.setLineDash([5, 5]);
       ctx.lineWidth = 1.6;
@@ -751,7 +753,11 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
       let len = 0;
       for (let i = 1; i < lp.length; i++) len += Math.hypot(lp[i].x - lp[i - 1].x, lp[i].y - lp[i - 1].y);
       if (len < 0.02) { if (getClip().length) setPasteAt(lp[0]); return; } // a tap: offer to paste
+      let la = Infinity, lb = Infinity, lc = -Infinity, ld = -Infinity;
+      for (const q of lp) { if (q.x < la) la = q.x; if (q.x > lc) lc = q.x; if (q.y < lb) lb = q.y; if (q.y > ld) ld = q.y; }
       const picked = strokesRef.current.filter((s) => {
+        const [a, b, c, d] = bbOf(s);
+        if (c < la || a > lc || d < lb || b > ld) return false; // nowhere near the loop
         const pts = densify(s.points, 0.004);
         const inside = pts.filter((q) => inPoly(q, lp)).length;
         return inside >= Math.max(1, pts.length * 0.5);
@@ -776,27 +782,88 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     emit([...strokesRef.current, s]);
   };
 
+  const outline = (ctx: CanvasRenderingContext2D, b: Box) => {
+    ctx.save();
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(82,107,121,.9)";
+    ctx.strokeRect(b.x * width, b.y * width, b.w * width, b.h * width);
+    ctx.restore();
+  };
+
+  /** One frame of a selection drag: wipe where the picture was, draw it at the new spot. */
+  const dragPaint = () => {
+    dragRaf.current = 0;
+    const live = liveRef.current, img = dragImg.current, ctx = getLive();
+    if (!live || !img || !ctx) return;
+    const k = live.width / width;
+    const { dx, dy } = dragOff.current;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const was = dragDrawn.current;
+    if (was) ctx.clearRect(was.x - 2, was.y - 2, was.w + 4, was.h + 4);
+    const x = Math.round((img.x + dx * width) * k), y = Math.round((img.y + dy * width) * k);
+    ctx.drawImage(img.c, x, y);
+    dragDrawn.current = { x, y, w: img.c.width, h: img.c.height };
+    const box = boxRef.current;
+    if (box) box.style.transform = `translate(${dx * cssW}px, ${dy * cssW}px)`;
+  };
+  const endDragView = () => {
+    cancelAnimationFrame(dragRaf.current);
+    dragRaf.current = 0;
+    dragImg.current = null;
+    dragDrawn.current = null;
+    if (boxRef.current) boxRef.current.style.transform = "";
+    const live = liveRef.current;
+    if (live) { const ctx = getLive(); ctx?.setTransform(1, 0, 0, 1, 0, 0); ctx?.clearRect(0, 0, live.width, live.height); }
+    setDragging(false);
+  };
+
   /* ---- selection actions ---- */
   const selected = () => { const ids = new Set(sel?.ids ?? []); return strokesRef.current.filter((s) => ids.has(s.id)); };
   const onBoxDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    if (!sel) return;
     dragStart.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
-    setDrag({ dx: 0, dy: 0 });
-    redrawBase(strokesRef.current, new Set(sel?.ids ?? []));
+    dragOff.current = { dx: 0, dy: 0 };
+    const ids = new Set(sel.ids);
+    const picked = strokesRef.current.filter((s) => ids.has(s.id));
+    // draw the selection once into its own small picture
+    const live = liveRef.current;
+    if (live && live.width) {
+      const k = live.width / width;
+      const m = Math.max(4, ...picked.map((s) => (s.width / 1000) * 2 * width + 4));
+      const x0 = sel.box.x * width - m, y0 = sel.box.y * width - m;
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.ceil((sel.box.w * width + m * 2) * k));
+      c.height = Math.max(1, Math.ceil((sel.box.h * width + m * 2) * k));
+      const g = c.getContext("2d");
+      if (g) {
+        g.setTransform(k, 0, 0, k, -x0 * k, -y0 * k);
+        for (const s of picked) drawStroke(g, s, width);
+        outline(g, sel.box);
+        dragImg.current = { c, x: x0, y: y0 };
+      }
+    }
+    setDragging(true);
+    redrawBase(strokesRef.current, ids);
+    const ctx = getLive();
+    if (live && ctx) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, live.width, live.height); }
+    dragPaint();
   };
   const onBoxMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const st = dragStart.current;
     if (!st || st.id !== e.pointerId) return;
-    setDrag({ dx: (e.clientX - st.x) / width, dy: (e.clientY - st.y) / width });
+    dragOff.current = { dx: (e.clientX - st.x) / width, dy: (e.clientY - st.y) / width };
+    if (!dragRaf.current) dragRaf.current = requestAnimationFrame(dragPaint);
   };
   const onBoxUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const st = dragStart.current;
     if (!st || st.id !== e.pointerId || !sel) return;
     dragStart.current = null;
     const dx = (e.clientX - st.x) / width, dy = (e.clientY - st.y) / width;
-    setDrag(null);
+    endDragView();
     if (Math.hypot(dx, dy) * width < 2) { redrawBase(strokesRef.current); return; }
     const ids = new Set(sel.ids);
     const next = strokesRef.current.map((s) => (ids.has(s.id) ? shift(s, dx, dy) : s));
@@ -874,9 +941,10 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
         {sel && tool === "lasso" && (
           <>
             <div
+              ref={boxRef}
               aria-label="Kéo để di chuyển vùng đã chọn"
               style={{
-                position: "absolute", left: (sel.box.x + (drag?.dx ?? 0)) * cssW, top: (sel.box.y + (drag?.dy ?? 0)) * cssW,
+                position: "absolute", left: sel.box.x * cssW, top: sel.box.y * cssW,
                 width: sel.box.w * cssW, height: sel.box.h * cssW, touchAction: "none", cursor: "move", zIndex: 2,
               }}
               onPointerDown={onBoxDown} onPointerMove={onBoxMove} onPointerUp={onBoxUp} onPointerCancel={onBoxUp}

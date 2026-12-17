@@ -72,10 +72,20 @@ export async function addPage(notebookId: string, template: TemplateKind, title?
   return page;
 }
 
+/** Event that tells the open page editor its title or order changed elsewhere (it saves the whole page). */
+export const PAGE_META_EVENT = "mine-note:page-meta";
+export type PageMetaPatch = Partial<Pick<NotebookPage, "title" | "order">>;
+
+/** Changes a page's title or order, and tells the open editor first so its next save keeps the change. */
+export async function setPageMeta(id: string, patch: PageMetaPatch) {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(PAGE_META_EVENT, { detail: { id, patch } }));
+  await db.pages.update(id, patch);
+}
+
 export async function renumber(notebookId: string) {
   const pages = await db.pages.where("notebookId").equals(notebookId).sortBy("order");
   await db.transaction("rw", db.pages, async () => {
-    for (let i = 0; i < pages.length; i++) if (pages[i].order !== i) await db.pages.update(pages[i].id, { order: i });
+    for (let i = 0; i < pages.length; i++) if (pages[i].order !== i) await setPageMeta(pages[i].id, { order: i });
   });
 }
 

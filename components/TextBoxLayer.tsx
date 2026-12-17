@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Move, Trash2, Minus, Plus, Bold, Highlighter } from "lucide-react";
 import type { TextBox } from "@/lib/types";
 import { ColorChip } from "./ColorPicker";
@@ -19,7 +19,7 @@ interface Props {
 }
 
 /** Typed text boxes placed anywhere on a page. */
-export default function TextBoxLayer({ boxes, unit, screenW, interactive, editing, setEditing, onChange }: Props) {
+function TextBoxLayer({ boxes, unit, screenW, interactive, editing, setEditing, onChange }: Props) {
   const f = unit / 800;
   const update = (id: string, patch: Partial<TextBox>) => onChange(boxes.map((b) => (b.id === id ? { ...b, ...patch } : b)));
   const remove = (id: string) => { onChange(boxes.filter((b) => b.id !== id)); setEditing(null); };
@@ -133,3 +133,6 @@ export function focusBox(id: string) {
   const el = document.querySelector<HTMLTextAreaElement>(`[data-tb="${id}"] textarea`);
   el?.focus({ preventScroll: true });
 }
+
+// skip redrawing when nothing it shows has changed (e.g. while writing by hand)
+export default memo(TextBoxLayer);

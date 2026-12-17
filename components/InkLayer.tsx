@@ -322,6 +322,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
   const baseRef = useRef<HTMLCanvasElement>(null);
   const liveRef = useRef<HTMLCanvasElement>(null);
   const hlSnap = useRef<HTMLCanvasElement | null>(null);
+  const cursorBox = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const liveCtx = useRef<CanvasRenderingContext2D | null>(null);
   const cur = useRef<Stroke | null>(null);
   const drawnTo = useRef(0); // pen: segments already drawn on the live canvas
@@ -347,6 +348,9 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
   const opts = useRef({ penOnly, active: false, tap: false });
 
   const active = tool !== "none" || !!tapMode;
+  // The highlighter layer is blended onto the page, which costs the browser on every frame;
+  // leave it out entirely when the page has no highlighter strokes.
+  const hasHl = tool === "highlighter" || strokes.some((s) => s.tool === "highlighter");
   const drawing = tool !== "none" && !tapMode;
   opts.current = { penOnly, active, tap: !!tapMode };
 
@@ -379,7 +383,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     const x = r.x * width - pad, y = r.y * width - pad, w = r.w * width + pad * 2, h = r.h * width + pad * 2;
     const hit = (st: Stroke) => {
       const [a, b, c, d] = bbOf(st);
-      const m = (st.width / 1000) * 1.5; // stroke thickness (with room for pressure), relative to page width
+      const m = (st.width / 1000) * 2; // stroke thickness (with room for pressure), relative to page width
       return !(c + m < r.x || a - m > r.x + r.w || d + m < r.y || b - m > r.y + r.h);
     };
     for (const [canvas, hl] of [[hlRef.current, true], [baseRef.current, false]] as const) {
@@ -541,9 +545,14 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     const e = erasing.current;
     if (e) {
       if (e.dirty) { if (e.rect) redrawArea(e.list, e.rect); else redrawBase(e.list); e.dirty = false; e.rect = null; }
-      ctx.clearRect(0, 0, width, height);
+      // wipe only where the eraser circle was last drawn (clearing the whole tall page each frame is slow on iPad)
+      const was = cursorBox.current;
+      if (was) ctx.clearRect(was.x, was.y, was.w, was.h);
       const pt = e.cursor;
+      cursorBox.current = null;
       if (pt) {
+        const rr = Math.max(4, eraserRadius * width) + 3;
+        cursorBox.current = { x: pt.x * width - rr, y: pt.y * width - rr, w: rr * 2, h: rr * 2 };
         ctx.beginPath();
         ctx.arc(pt.x * width, pt.y * width, Math.max(4, eraserRadius * width), 0, Math.PI * 2);
         ctx.fillStyle = "rgba(255,255,255,.45)";
@@ -574,7 +583,11 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     if (!s) return;
     if (s.tool === "highlighter" && paintHl(s)) return;
     if (s.tool === "highlighter" || s.tool === "marker" || s.tool === "pencil" || s.tool === "fountain") {
-      ctx.clearRect(0, 0, width, height);
+      // these are redrawn whole each frame; wipe only the area the stroke covers so far
+      let a = Infinity, b = Infinity, c2 = -Infinity, d = -Infinity;
+      for (const q of s.points) { if (q.x < a) a = q.x; if (q.x > c2) c2 = q.x; if (q.y < b) b = q.y; if (q.y > d) d = q.y; }
+      const m = (s.width / 1000) * 2 * width + 4;
+      ctx.clearRect(a * width - m, b * width - m, (c2 - a) * width + m * 2, (d - b) * width + m * 2);
       // fountain: drawn opaque, the live canvas is faded with CSS when it has opacity
       drawStroke(ctx, s, width, s.tool === "fountain" ? 1 : undefined);
       return;
@@ -602,7 +615,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
       e.list = e.list.filter((s) => {
         if (!near(s, pt, reachOf(s))) return true;
         const gone = densify(s.points, 0.003).some((q) => Math.hypot(q.x - pt.x, q.y - pt.y) < reachOf(s));
-        if (gone) { const [a, b, c, d] = bbOf(s); const m = (s.width / 1000) * 1.5; growRect(e, a - m, b - m, c + m, d + m); }
+        if (gone) { const [a, b, c, d] = bbOf(s); const m = (s.width / 1000) * 2; growRect(e, a - m, b - m, c + m, d + m); }
         return !gone;
       });
       if (e.list.length !== before) { e.changed = true; e.dirty = true; }
@@ -616,7 +629,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
       else {
         changed = true;
         next.push(...cut);
-        const m = eraserRadius + (s.width / 1000) * 1.5 + 0.004;
+        const m = eraserRadius + (s.width / 1000) * 2 + 0.004;
         growRect(e, pt.x - m, pt.y - m, pt.x + m, pt.y + m);
       }
     }
@@ -726,6 +739,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     if (er) {
       if (er.dirty) { if (er.rect) redrawArea(er.list, er.rect); else redrawBase(er.list); }
       erasing.current = null;
+      cursorBox.current = null;
       if (live) getLive()?.clearRect(0, 0, live.width, live.height);
       if (er.changed) emit(er.list.map((st) => ({ ...st, points: st.points.map(round) }))); // round to keep storage small
       return;
@@ -837,7 +851,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
 
   return (
     <>
-      <canvas ref={hlRef} className="ink-hl" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", zIndex: 3, mixBlendMode: "multiply" }} />
+      <canvas ref={hlRef} className="ink-hl" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", zIndex: 3, mixBlendMode: "multiply", display: hasHl ? undefined : "none" }} />
       <div ref={wrapRef} className="ink" style={{ position: "absolute", inset: 0, pointerEvents: active ? "auto" : "none", zIndex: 5 }}>
         <canvas ref={baseRef} style={{ ...style, pointerEvents: "none" }} />
         <canvas

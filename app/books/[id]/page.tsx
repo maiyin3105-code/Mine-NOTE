@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
@@ -18,7 +18,7 @@ import {
   MousePointer2, Type, Baseline,
 } from "lucide-react";
 import { db } from "@/lib/db";
-import { addPage, duplicatePage, renumber, TEMPLATES, PAPER_W } from "@/lib/notebooks";
+import { addPage, duplicatePage, renumber, setPageMeta, PAGE_META_EVENT, type PageMetaPatch, TEMPLATES, PAPER_W } from "@/lib/notebooks";
 import type { NotebookPage, PageImage, PageTable, Stroke, TemplateKind, TextBox } from "@/lib/types";
 import ObjectLayer, { newTable, readImage } from "@/components/ObjectLayer";
 import { exportNotebook, pageLabel } from "@/lib/exportNotebook";
@@ -118,7 +118,8 @@ export default function NotebookPageView() {
   if (nb === null) return <div className="content"><div className="empty" style={{ marginTop: 30 }}><h3>Không tìm thấy sổ tay</h3></div></div>;
   const page = pages.find((p) => p.id === cur) ?? pages[0];
 
-  const newPage = () => setPicking(true);
+  const newPage = useCallback(() => setPicking(true), []);
+  const toggleList = useCallback(() => setListOpen((v) => !v), []);
   const createPage = async (t: TemplateKind) => {
     setPicking(false);
     const last = pages[pages.length - 1]?.order ?? 0;
@@ -131,8 +132,8 @@ export default function NotebookPageView() {
     const i = pages.findIndex((x) => x.id === p.id);
     const j = i + dir;
     if (j < 0 || j >= pages.length) return;
-    await db.pages.update(p.id, { order: pages[j].order });
-    await db.pages.update(pages[j].id, { order: p.order });
+    await setPageMeta(p.id, { order: pages[j].order });
+    await setPageMeta(pages[j].id, { order: p.order });
     await renumber(nb.id);
     refresh();
   };
@@ -202,7 +203,7 @@ export default function NotebookPageView() {
       )}
       <div className="nb-main" id="nb-main">
         {page && (
-          <PageLoader key={page.id} id={page.id} listOpen={listOpen} toggleList={() => setListOpen(!listOpen)} focus={focus} setFocus={setFocus} onNewPage={newPage} />
+          <PageLoader key={page.id} id={page.id} listOpen={listOpen} toggleList={toggleList} focus={focus} setFocus={setFocus} onNewPage={newPage} />
         )}
       </div>
       <RenameModal page={renaming} onClose={() => { setRenaming(null); refresh(); }} />
@@ -223,7 +224,7 @@ function RenameModal({ page, onClose }: { page: PageMeta | null; onClose: () => 
   const [v, setV] = useState("");
   const [k, setK] = useState<string | null>(null);
   if ((page?.id ?? null) !== k) { setK(page?.id ?? null); setV(page?.title ?? ""); }
-  const save = async () => { if (page) await db.pages.update(page.id, { title: v.trim() || page.title }); onClose(); };
+  const save = async () => { if (page) await setPageMeta(page.id, { title: v.trim() || page.title }); onClose(); };
   return (
     <Modal open={!!page} onClose={onClose} title="Đổi tên trang" actions={<><button className="btn" onClick={onClose}>Hủy</button><button className="btn primary" onClick={save}>Lưu</button></>}>
       <input className="input" autoFocus value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} />
@@ -240,7 +241,7 @@ const UNDO_MAX = 60;
 function flushEditors() { window.dispatchEvent(new Event(FLUSH_EVENT)); }
 
 /** Loads the newest copy of one page from the device before showing it. */
-function PageLoader({ id, ...rest }: { id: string; listOpen: boolean; toggleList: () => void; focus: boolean; setFocus: (v: boolean) => void; onNewPage: () => void }) {
+const PageLoader = memo(function PageLoader({ id, ...rest }: { id: string; listOpen: boolean; toggleList: () => void; focus: boolean; setFocus: (v: boolean) => void; onNewPage: () => void }) {
   const [page, setPage] = useState<NotebookPage | null | undefined>(undefined);
   useEffect(() => {
     let on = true;
@@ -250,6 +251,13 @@ function PageLoader({ id, ...rest }: { id: string; listOpen: boolean; toggleList
   if (page === undefined) return <div className="content"><span className="spinner" /></div>;
   if (page === null) return null;
   return <PageEditor page={page} {...rest} />;
+});
+
+/** A function whose identity never changes but always runs the newest version (keeps memoised layers from redrawing). */
+function useStable<A extends unknown[], R>(fn: (...a: A) => R) {
+  const r = useRef(fn);
+  r.current = fn;
+  return useCallback((...a: A) => r.current(...a), []);
 }
 
 function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: {
@@ -289,13 +297,21 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   const pending = useRef<Partial<NotebookPage>>({});
   const imgInput = useRef<HTMLInputElement>(null);
 
-  const flush = () => {
+  /** The whole page as it should be stored. Saving writes it in one go: reading the old copy back first
+   *  (with every stroke and picture) on each save got slower and slower as the page filled up. */
+  const rec = useRef<NotebookPage>(page);
+  const nbTouched = useRef(0);
+  const flush = (final?: unknown) => {
     window.clearTimeout(saveT.current);
     const patch = pending.current;
     pending.current = {};
     if (Object.keys(patch).length) {
-      db.pages.update(page.id, { ...patch, updatedAt: Date.now() });
-      db.notebooks.update(page.notebookId, { updatedAt: Date.now() });
+      const now = Date.now();
+      const r = (rec.current = { ...rec.current, ...patch, updatedAt: now });
+      // a page deleted in the meantime must not come back
+      db.transaction("rw", db.pages, async () => { if (await db.pages.where(":id").equals(r.id).count()) await db.pages.put(r); }).catch((err) => console.error(err));
+      // the notebook's "last edited" time: not on every stroke, it makes the whole screen redraw
+      if (final === true || now - nbTouched.current > 20000) { nbTouched.current = now; db.notebooks.update(page.notebookId, { updatedAt: now }); }
     }
     setSaved(true);
   };
@@ -306,9 +322,21 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
     saveT.current = window.setTimeout(flush, 600);
   };
   useEffect(() => {
-    window.addEventListener("pagehide", flush);
-    window.addEventListener(FLUSH_EVENT, flush);
-    return () => { window.removeEventListener("pagehide", flush); window.removeEventListener(FLUSH_EVENT, flush); flush(); };
+    const onHide = () => flush(true);
+    const onFlush = () => flush();
+    const onMeta = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; patch: PageMetaPatch }>).detail;
+      if (d?.id === page.id) rec.current = { ...rec.current, ...d.patch };
+    };
+    window.addEventListener("pagehide", onHide);
+    window.addEventListener(FLUSH_EVENT, onFlush);
+    window.addEventListener(PAGE_META_EVENT, onMeta);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener(FLUSH_EVENT, onFlush);
+      window.removeEventListener(PAGE_META_EVENT, onMeta);
+      flush(true);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -479,6 +507,13 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   };
 
   const objectsLive = mode === "type" || tool === "select";
+  // stable handlers, so a new stroke does not redraw pictures, tables, notes and text boxes
+  const onSelObj = useStable(setSelObj);
+  const onImages = useStable(setImages);
+  const onTables = useStable(setTables);
+  const onNotes = useStable(setNotes);
+  const onBoxes = useStable(setBoxes);
+  const confirmNoteDelete = useStable((n: StickyNote) => !strokes.some((st) => onNote(st, { x: n.x, y: n.y, w: n.w ?? STICKY_W, h: n.h ?? STICKY_W })) || confirm("Xóa giấy nhớ này cùng chữ viết tay trên nó?"));
 
   return (
     <div>
@@ -534,7 +569,7 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
               <EditorContent editor={editor} />
             </div>
             <ObjectLayer images={images} tables={tables} unit={PAPER_W} screenW={PAPER_W * k} interactive={objectsLive}
-              selected={selObj} setSelected={setSelObj} onImages={setImages} onTables={setTables} onExtent={setObjBottom} />
+              selected={selObj} setSelected={onSelObj} onImages={onImages} onTables={onTables} onExtent={setObjBottom} />
             <InkLayer
               width={PAPER_W * k} height={H * k} strokes={strokes} tool={mode === "write" && tool !== "select" ? tool : "none"}
               {...inkProps(tool, brushes)}
@@ -543,9 +578,9 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
               eraserRadius={ERASER_SIZES[settings.eraserSize]?.r} eraserMode={settings.eraserMode} scrollEl={() => document.getElementById("nb-main")}
             />
             <StickyLayer notes={notes} unit={PAPER_W} screenW={PAPER_W * k} interactive={mode === "type" || tool === "sticky" || tool === "text" || tool === "select"}
-              onChange={setNotes} confirmDelete={(n) => !strokes.some((st) => onNote(st, { x: n.x, y: n.y, w: n.w ?? STICKY_W, h: n.h ?? STICKY_W })) || confirm("Xóa giấy nhớ này cùng chữ viết tay trên nó?")} />
+              onChange={onNotes} confirmDelete={confirmNoteDelete} />
             <TextBoxLayer boxes={boxes} unit={PAPER_W} screenW={PAPER_W * k} interactive={mode === "type" || tool === "text" || tool === "select"}
-              editing={editingBox} setEditing={setEditingBox} onChange={setBoxes} />
+              editing={editingBox} setEditing={setEditingBox} onChange={onBoxes} />
           </div>
         </div>
         <div className="row" style={{ marginTop: 18 }}>

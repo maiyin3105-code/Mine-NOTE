@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Trash2, GripHorizontal } from "lucide-react";
 import type { StickyNote } from "@/lib/types";
 
@@ -26,7 +26,7 @@ interface Props {
 export const rectOf = (n: StickyNote): StickyRect => ({ x: n.x, y: n.y, w: n.w ?? STICKY_W, h: n.h ?? STICKY_H });
 
 /** Paper sticky notes. Comments (kind "comment") are drawn elsewhere. */
-export default function StickyLayer({ notes, unit, screenW, interactive, onChange, confirmDelete }: Props) {
+function StickyLayer({ notes, unit, screenW, interactive, onChange, confirmDelete }: Props) {
   const [active, setActive] = useState<string | null>(null);
   const list = notes.filter((n) => n.kind === "sticky");
   useEffect(() => { if (!interactive) setActive(null); }, [interactive]);
@@ -127,3 +127,6 @@ export function onNote<T extends { points: { x: number; y: number }[] }>(s: T, r
   const inside = s.points.filter((q) => q.x >= r.x && q.x <= r.x + r.w && q.y >= r.y && q.y <= r.y + r.h).length;
   return s.points.length > 0 && inside >= s.points.length * 0.6;
 }
+
+// skip redrawing when nothing it shows has changed (e.g. while writing by hand)
+export default memo(StickyLayer);

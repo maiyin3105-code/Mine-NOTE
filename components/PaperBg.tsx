@@ -1,9 +1,10 @@
 "use client";
+import { memo } from "react";
 import type { TemplateKind } from "@/lib/types";
 import { TEMPLATES } from "@/lib/notebooks";
 
 /** Paper background (ruled, dotted, grid, Cornell…) for an 800px-wide page. `gap` = distance between lines. */
-export default function PaperBg({ kind, h, gap = 24, top = 56 }: { kind: TemplateKind; h: number; gap?: number; top?: number }) {
+function PaperBg({ kind, h, gap = 24, top = 56 }: { kind: TemplateKind; h: number; gap?: number; top?: number }) {
   const line = "rgba(128, 91, 69, 0.18)";
   const style: React.CSSProperties = { position: "absolute", inset: 0, pointerEvents: "none" };
   if (kind === "lined" || kind === "cornell" || kind === "study") {
@@ -66,3 +67,6 @@ export const tplBg: Record<string, string> = {
   cornell: "linear-gradient(90deg, transparent 32%, rgba(128,91,69,.35) 32%, rgba(128,91,69,.35) 33%, transparent 33%), linear-gradient(transparent 78%, rgba(128,91,69,.35) 78%, rgba(128,91,69,.35) 80%, transparent 80%)",
   study: "linear-gradient(90deg, transparent 12%, rgba(163,93,68,.3) 12%, rgba(163,93,68,.3) 13%, transparent 13%), repeating-linear-gradient(transparent 0 9px, rgba(82,107,121,.2) 9px 10px)",
 };
+
+// skip redrawing when nothing it shows has changed (e.g. while writing by hand)
+export default memo(PaperBg);

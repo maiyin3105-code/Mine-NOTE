@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Trash2, Copy, BringToFront, SendToBack, Move, Lock, LockOpen, Rows3, Columns3, Heading, Minus, Plus, Palette, Type } from "lucide-react";
 import type { PageImage, PageTable } from "@/lib/types";
 import { uid } from "@/lib/db";
@@ -56,7 +56,7 @@ export async function readImage(file: File, max = 1400, forceJpeg = false): Prom
 }
 
 /** Pictures and tables placed freely on a page: drag to move, corner to resize, toolbar for the rest. */
-export default function ObjectLayer({ images, tables, unit, screenW, interactive, selected, setSelected, onImages, onTables, onExtent }: Props) {
+function ObjectLayer({ images, tables, unit, screenW, interactive, selected, setSelected, onImages, onTables, onExtent }: Props) {
   const f = unit / 800;
   const ui = unit / Math.max(1, screenW); // keep toolbars at normal size inside a scaled page
   const layer = useRef<HTMLDivElement>(null);
@@ -323,3 +323,6 @@ function Cell({ value, editable, onChange, onFocus }: { value: string; editable:
       onPaste={(e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); }} />
   );
 }
+
+// skip redrawing when nothing it shows has changed (e.g. while writing by hand)
+export default memo(ObjectLayer);

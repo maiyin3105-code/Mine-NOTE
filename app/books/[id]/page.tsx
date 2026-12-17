@@ -114,12 +114,14 @@ export default function NotebookPageView() {
   }, [q, id]);
   const filtered = useMemo(() => (!pages ? [] : hits ? pages.filter((p) => hits.has(p.id)) : pages), [pages, hits]);
 
+  // hooks must all run before the early returns below
+  const toggleList = useCallback(() => setListOpen((v) => !v), []);
+  const openPicker = useCallback(() => setPicking(true), []);
   if (nb === undefined || pages === undefined) return <div className="content"><span className="spinner" /></div>;
   if (nb === null) return <div className="content"><div className="empty" style={{ marginTop: 30 }}><h3>Không tìm thấy sổ tay</h3></div></div>;
   const page = pages.find((p) => p.id === cur) ?? pages[0];
 
-  const newPage = useCallback(() => setPicking(true), []);
-  const toggleList = useCallback(() => setListOpen((v) => !v), []);
+  const newPage = () => setPicking(true);
   const createPage = async (t: TemplateKind) => {
     setPicking(false);
     const last = pages[pages.length - 1]?.order ?? 0;
@@ -203,7 +205,7 @@ export default function NotebookPageView() {
       )}
       <div className="nb-main" id="nb-main">
         {page && (
-          <PageLoader key={page.id} id={page.id} listOpen={listOpen} toggleList={toggleList} focus={focus} setFocus={setFocus} onNewPage={newPage} />
+          <PageLoader key={page.id} id={page.id} listOpen={listOpen} toggleList={toggleList} focus={focus} setFocus={setFocus} onNewPage={openPicker} />
         )}
       </div>
       <RenameModal page={renaming} onClose={() => { setRenaming(null); refresh(); }} />

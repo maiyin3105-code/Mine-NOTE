@@ -53,12 +53,27 @@ function densify(pts: InkPoint[], step: number): InkPoint[] {
   return out;
 }
 
+/** Bounding box of a stroke's points [minX, minY, maxX, maxY], worked out once per stroke. */
+const bbCache = new WeakMap<InkPoint[], [number, number, number, number]>();
+function bbOf(s: Stroke): [number, number, number, number] {
+  let b = bbCache.get(s.points);
+  if (!b) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const q of s.points) { if (q.x < minX) minX = q.x; if (q.x > maxX) maxX = q.x; if (q.y < minY) minY = q.y; if (q.y > maxY) maxY = q.y; }
+    b = [minX, minY, maxX, maxY];
+    bbCache.set(s.points, b);
+  }
+  return b;
+}
+const near = (s: Stroke, c: InkPoint, reach: number) => {
+  const [minX, minY, maxX, maxY] = bbOf(s);
+  return !(c.x < minX - reach || c.x > maxX + reach || c.y < minY - reach || c.y > maxY + reach);
+};
+
 /** Cuts away the parts of a stroke inside the eraser circle; returns the remaining pieces. */
 function cutStroke(s: Stroke, c: InkPoint, r: number): Stroke[] | null {
   const reach = r + s.width / 2000;
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const q of s.points) { if (q.x < minX) minX = q.x; if (q.x > maxX) maxX = q.x; if (q.y < minY) minY = q.y; if (q.y > maxY) maxY = q.y; }
-  if (c.x < minX - reach || c.x > maxX + reach || c.y < minY - reach || c.y > maxY + reach) return null; // not touched
+  if (!near(s, c, reach)) return null; // not touched
   const pts = densify(s.points, Math.max(0.0015, r / 3));
   if (!pts.some((q) => Math.hypot(q.x - c.x, q.y - c.y) < reach)) return null;
   const pieces: Stroke[] = [];
@@ -306,11 +321,12 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
   const hlRef = useRef<HTMLCanvasElement>(null);
   const baseRef = useRef<HTMLCanvasElement>(null);
   const liveRef = useRef<HTMLCanvasElement>(null);
+  const hlSnap = useRef<HTMLCanvasElement | null>(null);
   const liveCtx = useRef<CanvasRenderingContext2D | null>(null);
   const cur = useRef<Stroke | null>(null);
   const drawnTo = useRef(0); // pen: segments already drawn on the live canvas
   const raf = useRef(0);
-  const erasing = useRef<{ list: Stroke[]; changed: boolean; dirty: boolean; last: InkPoint | null; cursor: InkPoint | null } | null>(null);
+  const erasing = useRef<{ list: Stroke[]; changed: boolean; dirty: boolean; last: InkPoint | null; cursor: InkPoint | null; rect: Box | null } | null>(null);
   const lasso = useRef<InkPoint[] | null>(null);
   const snap = useRef<{ px: number; py: number; dx: number; dy: number } | null>(null);
   const [sel, setSel] = useState<{ ids: string[]; box: Box } | null>(null);
@@ -357,6 +373,34 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     for (const s of list) if (s.tool === "highlighter" && !hide?.has(s.id)) drawStroke(ctx, s, width);
     if (extra) drawStroke(ctx, extra, width);
   };
+  /** Redraws only one area of the page (normalised box), so erasing stays fast on full pages. */
+  const redrawArea = (list: Stroke[], r: Box) => {
+    const pad = 2;
+    const x = r.x * width - pad, y = r.y * width - pad, w = r.w * width + pad * 2, h = r.h * width + pad * 2;
+    const hit = (st: Stroke) => {
+      const [a, b, c, d] = bbOf(st);
+      const m = (st.width / 1000) * 1.5; // stroke thickness (with room for pressure), relative to page width
+      return !(c + m < r.x || a - m > r.x + r.w || d + m < r.y || b - m > r.y + r.h);
+    };
+    for (const [canvas, hl] of [[hlRef.current, true], [baseRef.current, false]] as const) {
+      const ctx = ctxOf(canvas);
+      if (!ctx) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+      ctx.clearRect(x, y, w, h);
+      for (const st of list) if ((st.tool === "highlighter") === hl && hit(st)) drawStroke(ctx, st, width);
+      ctx.restore();
+    }
+  };
+  const growRect = (e: { rect: Box | null }, x0: number, y0: number, x1: number, y1: number) => {
+    const r = e.rect;
+    if (!r) { e.rect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }; return; }
+    const nx = Math.min(r.x, x0), ny = Math.min(r.y, y0);
+    e.rect = { x: nx, y: ny, w: Math.max(r.x + r.w, x1) - nx, h: Math.max(r.y + r.h, y1) - ny };
+  };
+
   const redrawBase = (list: Stroke[], hide?: Set<string>) => {
     redrawHl(list, null, hide);
     const ctx = ctxOf(baseRef.current);
@@ -448,13 +492,42 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     };
   }, []);
 
-  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  useEffect(() => {
+    const canvases = [baseRef.current, liveRef.current, hlRef.current];
+    return () => {
+      cancelAnimationFrame(raf.current);
+      // iPad Safari holds on to canvas memory until it is shrunk; after many page changes that made everything slow
+      for (const c of canvases) if (c) c.width = c.height = 0;
+      liveCtx.current = null;
+      hlSnap.current = null;
+    };
+  }, []);
 
   const toNorm = (e: { clientX: number; clientY: number }, rect: DOMRect): InkPoint => {
     let cx = e.clientX, cy = e.clientY;
     const r = snap.current;
     if (r) { const t = (cx - r.px) * r.dx + (cy - r.py) * r.dy; cx = r.px + r.dx * t; cy = r.py + r.dy * t; }
     return { x: (cx - rect.left) / rect.width, y: (cy - rect.top) / rect.width, p: 0.5 };
+  };
+
+  /** Highlighter in progress: drawn straight onto the highlighter canvas, repainting only the area it covers. */
+  const paintHl = (s: Stroke) => {
+    const hl = hlRef.current, copy = hlSnap.current, hctx = ctxOf(hl);
+    if (!hl || !copy || !hctx || copy.width !== hl.width || copy.height !== hl.height) return false;
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (const q of s.points) { if (q.x < a) a = q.x; if (q.x > c) c = q.x; if (q.y < b) b = q.y; if (q.y > d) d = q.y; }
+    const m = s.width / 1000 + 3 / width;
+    const k = hl.width / width;
+    const x = Math.max(0, Math.floor((a - m) * width * k)), y = Math.max(0, Math.floor((b - m) * width * k));
+    const x2 = Math.min(hl.width, Math.ceil((c + m) * width * k)), y2 = Math.min(hl.height, Math.ceil((d + m) * width * k));
+    if (x2 <= x || y2 <= y) return true;
+    hctx.save();
+    hctx.setTransform(1, 0, 0, 1, 0, 0);
+    hctx.clearRect(x, y, x2 - x, y2 - y);
+    hctx.drawImage(copy, x, y, x2 - x, y2 - y, x, y, x2 - x, y2 - y);
+    hctx.restore();
+    drawStroke(hctx, s, width);
+    return true;
   };
 
   /** Draws only what is new since the last frame. */
@@ -467,7 +540,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     ctx.setTransform(k, 0, 0, k, 0, 0);
     const e = erasing.current;
     if (e) {
-      if (e.dirty) { redrawBase(e.list); e.dirty = false; }
+      if (e.dirty) { if (e.rect) redrawArea(e.list, e.rect); else redrawBase(e.list); e.dirty = false; e.rect = null; }
       ctx.clearRect(0, 0, width, height);
       const pt = e.cursor;
       if (pt) {
@@ -499,8 +572,8 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     }
     const s = cur.current;
     if (!s) return;
-    if (s.tool === "highlighter") { redrawHl(strokesRef.current, s); return; }
-    if (s.tool === "marker" || s.tool === "pencil" || s.tool === "fountain") {
+    if (s.tool === "highlighter" && paintHl(s)) return;
+    if (s.tool === "highlighter" || s.tool === "marker" || s.tool === "pencil" || s.tool === "fountain") {
       ctx.clearRect(0, 0, width, height);
       // fountain: drawn opaque, the live canvas is faded with CSS when it has opacity
       drawStroke(ctx, s, width, s.tool === "fountain" ? 1 : undefined);
@@ -526,7 +599,12 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     if (eraserMode === "stroke") {
       const reachOf = (s: Stroke) => eraserRadius + s.width / 2000;
       const before = e.list.length;
-      e.list = e.list.filter((s) => !densify(s.points, 0.003).some((q) => Math.hypot(q.x - pt.x, q.y - pt.y) < reachOf(s)));
+      e.list = e.list.filter((s) => {
+        if (!near(s, pt, reachOf(s))) return true;
+        const gone = densify(s.points, 0.003).some((q) => Math.hypot(q.x - pt.x, q.y - pt.y) < reachOf(s));
+        if (gone) { const [a, b, c, d] = bbOf(s); const m = (s.width / 1000) * 1.5; growRect(e, a - m, b - m, c + m, d + m); }
+        return !gone;
+      });
       if (e.list.length !== before) { e.changed = true; e.dirty = true; }
       return;
     }
@@ -535,7 +613,12 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     for (const s of e.list) {
       const cut = cutStroke(s, pt, eraserRadius);
       if (cut === null) next.push(s);
-      else { changed = true; next.push(...cut); }
+      else {
+        changed = true;
+        next.push(...cut);
+        const m = eraserRadius + (s.width / 1000) * 1.5 + 0.004;
+        growRect(e, pt.x - m, pt.y - m, pt.x + m, pt.y + m);
+      }
     }
     if (changed) { e.list = next; e.changed = true; e.dirty = true; }
   };
@@ -570,7 +653,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     if (e.pointerType === "pen") penDown.current = true;
     window.getSelection()?.removeAllRanges();
     if (tool === "eraser") {
-      erasing.current = { list: [...strokesRef.current], changed: false, dirty: false, last: null, cursor: null };
+      erasing.current = { list: [...strokesRef.current], changed: false, dirty: false, last: null, cursor: null, rect: null };
       eraseAt(pt);
       schedule();
       return;
@@ -593,6 +676,16 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
       drawnTo.current = 0;
       const live = liveRef.current;
       if (live) live.style.opacity = (tool === "pen" || tool === "fountain") && opacity < 0.999 ? String(opacity) : "1";
+      hlSnap.current = null;
+      const hl = hlRef.current;
+      if (tool === "highlighter" && hl && hl.width) {
+        // keep a copy of the highlighter canvas, so each frame only repaints the area under the new stroke
+        const copy = document.createElement("canvas");
+        copy.width = hl.width;
+        copy.height = hl.height;
+        copy.getContext("2d")?.drawImage(hl, 0, 0);
+        hlSnap.current = copy;
+      }
       schedule();
     }
   };
@@ -631,7 +724,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     const live = liveRef.current;
     const er = erasing.current;
     if (er) {
-      if (er.dirty) redrawBase(er.list);
+      if (er.dirty) { if (er.rect) redrawArea(er.list, er.rect); else redrawBase(er.list); }
       erasing.current = null;
       if (live) getLive()?.clearRect(0, 0, live.width, live.height);
       if (er.changed) emit(er.list.map((st) => ({ ...st, points: st.points.map(round) }))); // round to keep storage small
@@ -658,8 +751,10 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     if (!s) return;
     s.points = s.points.map(round);
     // Move the finished stroke to its committed canvas without redrawing the whole page.
-    if (s.tool === "highlighter") redrawHl([...strokesRef.current, s]);
-    else {
+    if (s.tool === "highlighter") {
+      if (!paintHl(s)) redrawHl([...strokesRef.current, s]);
+      hlSnap.current = null;
+    } else {
       const ctx = ctxOf(baseRef.current);
       if (ctx) drawStroke(ctx, s, width);
     }

@@ -55,13 +55,29 @@ function pageHtml(p: NotebookPage) {
 export default function NotebookPageView() {
   const { id } = useParams<{ id: string }>();
   const nb = useLiveQuery(() => db.notebooks.get(id), [id]);
-  const pages = useLiveQuery(() => db.pages.where("notebookId").equals(id).sortBy("order"), [id]);
+  // The page list only needs names and order. Reading every page in full (all handwriting and pictures)
+  // after each save made the app slower and slower as the notebook filled up, so the list is loaded
+  // on its own and refreshed only when pages are added, removed, moved or renamed.
+  const pageKeys = useLiveQuery(async () => (await db.pages.where("notebookId").equals(id).primaryKeys()).join(","), [id]);
+  const [metaTick, setMetaTick] = useState(0);
+  const refresh = () => setMetaTick((n) => n + 1);
+  const [loaded, setPages] = useState<PageMeta[] | undefined>(undefined);
+  // while another notebook is opening, don't show the previous notebook's pages
+  const pages = loaded && (loaded.length === 0 || loaded[0].notebookId === id) ? loaded : undefined;
+  useEffect(() => {
+    if (pageKeys === undefined) return;
+    let on = true;
+    db.pages.where("notebookId").equals(id).sortBy("order").then((list) => {
+      if (on) setPages(list.map(({ id, notebookId, order, title, template }) => ({ id, notebookId, order, title, template })));
+    });
+    return () => { on = false; };
+  }, [id, pageKeys, metaTick]);
   usePageTitle(nb?.title);
   const { focus, setFocus } = useFocusMode();
   const [cur, setCur] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(true);
   const [q, setQ] = useState("");
-  const [renaming, setRenaming] = useState<NotebookPage | null>(null);
+  const [renaming, setRenaming] = useState<PageMeta | null>(null);
   const [picking, setPicking] = useState(false);
   const [placeAt, setPlaceAt] = useState<"after" | "before" | "end">("after");
   const [exporting, setExporting] = useState(false);
@@ -80,11 +96,23 @@ export default function NotebookPageView() {
   useEffect(() => { if (cur) db.kv.put({ key: `nb-last:${id}`, value: cur }); }, [cur, id]);
   useEffect(() => { if (window.innerWidth < 1024) setListOpen(false); }, []);
 
-  const filtered = useMemo(() => {
-    if (!pages) return [];
+  // search reads the pages only while something is typed in the search box
+  const [hits, setHits] = useState<Set<string> | null>(null);
+  useEffect(() => {
     const t = q.trim().toLowerCase();
-    return t ? pages.filter((p) => p.title.toLowerCase().includes(t) || p.text.toLowerCase().includes(t)) : pages;
-  }, [pages, q]);
+    if (!t) { setHits(null); return; }
+    let on = true;
+    const timer = window.setTimeout(async () => {
+      flushEditors();
+      const found = new Set<string>();
+      await db.pages.where("notebookId").equals(id).each((p) => {
+        if (p.title.toLowerCase().includes(t) || (p.text ?? "").toLowerCase().includes(t)) found.add(p.id);
+      });
+      if (on) setHits(found);
+    }, 250);
+    return () => { on = false; window.clearTimeout(timer); };
+  }, [q, id]);
+  const filtered = useMemo(() => (!pages ? [] : hits ? pages.filter((p) => hits.has(p.id)) : pages), [pages, hits]);
 
   if (nb === undefined || pages === undefined) return <div className="content"><span className="spinner" /></div>;
   if (nb === null) return <div className="content"><div className="empty" style={{ marginTop: 30 }}><h3>Không tìm thấy sổ tay</h3></div></div>;
@@ -97,25 +125,40 @@ export default function NotebookPageView() {
     const after = !page || placeAt === "end" ? last : placeAt === "before" ? page.order - 1 : page.order;
     const p = await addPage(nb.id, t, undefined, undefined, after);
     setCur(p.id);
+    refresh();
   };
-  const move = async (p: NotebookPage, dir: -1 | 1) => {
+  const move = async (p: PageMeta, dir: -1 | 1) => {
     const i = pages.findIndex((x) => x.id === p.id);
     const j = i + dir;
     if (j < 0 || j >= pages.length) return;
     await db.pages.update(p.id, { order: pages[j].order });
     await db.pages.update(pages[j].id, { order: p.order });
     await renumber(nb.id);
+    refresh();
   };
-  const remove = async (p: NotebookPage) => {
+  const remove = async (p: PageMeta) => {
     if (pages.length === 1) { alert("Sổ tay cần ít nhất một trang."); return; }
     if (!confirm(`Xóa trang “${pageLabel(p, pages.indexOf(p))}”?`)) return;
     await db.pages.delete(p.id);
     await renumber(nb.id);
+    refresh();
+  };
+  const duplicate = async (p: PageMeta) => {
+    flushEditors();
+    const full = await db.pages.get(p.id);
+    if (!full) return;
+    const copy = await duplicatePage(full);
+    setCur(copy.id);
+    refresh();
   };
   const exportAll = async () => {
     if (exporting) return;
     setExporting(true);
-    try { await exportNotebook(nb, pages, settings.lineGap, pageHtml); }
+    try {
+      flushEditors();
+      const full = await db.pages.where("notebookId").equals(id).sortBy("order");
+      await exportNotebook(nb, full, settings.lineGap, pageHtml);
+    }
     catch (e) { console.error(e); alert("Chưa xuất được sổ. Bạn thử lại nhé."); }
     finally { setExporting(false); }
   };
@@ -146,7 +189,7 @@ export default function NotebookPageView() {
             <div className="col" style={{ gap: 4, marginTop: 14, borderTop: "1px solid var(--line)", paddingTop: 12 }}>
               <span className="eyebrow">Trang hiện tại</span>
               <button className="btn small ghost" style={{ justifyContent: "flex-start" }} onClick={() => setRenaming(page)}><Pencil size={15} /> Đổi tên</button>
-              <button className="btn small ghost" style={{ justifyContent: "flex-start" }} onClick={async () => setCur((await duplicatePage(page)).id)}><Copy size={15} /> Nhân bản</button>
+              <button className="btn small ghost" style={{ justifyContent: "flex-start" }} onClick={() => duplicate(page)}><Copy size={15} /> Nhân bản</button>
               <div className="row" style={{ gap: 2 }}>
                 <button className="btn small ghost grow" onClick={() => move(page, -1)}><ChevronUp size={15} /> Lên</button>
                 <button className="btn small ghost grow" onClick={() => move(page, 1)}><ChevronDown size={15} /> Xuống</button>
@@ -159,10 +202,10 @@ export default function NotebookPageView() {
       )}
       <div className="nb-main" id="nb-main">
         {page && (
-          <PageEditor key={page.id} page={page} listOpen={listOpen} toggleList={() => setListOpen(!listOpen)} focus={focus} setFocus={setFocus} onNewPage={newPage} />
+          <PageLoader key={page.id} id={page.id} listOpen={listOpen} toggleList={() => setListOpen(!listOpen)} focus={focus} setFocus={setFocus} onNewPage={newPage} />
         )}
       </div>
-      <RenameModal page={renaming} onClose={() => setRenaming(null)} />
+      <RenameModal page={renaming} onClose={() => { setRenaming(null); refresh(); }} />
       <Modal open={picking} onClose={() => setPicking(false)} title="Thêm trang mới" actions={<button className="btn" onClick={() => setPicking(false)}>Hủy</button>}>
         <div className="seg" style={{ marginBottom: 14 }}>
           <button className={placeAt === "before" ? "on" : ""} onClick={() => setPlaceAt("before")}>Trước trang {page ? pages.indexOf(page) + 1 : 1}</button>
@@ -176,7 +219,7 @@ export default function NotebookPageView() {
   );
 }
 
-function RenameModal({ page, onClose }: { page: NotebookPage | null; onClose: () => void }) {
+function RenameModal({ page, onClose }: { page: PageMeta | null; onClose: () => void }) {
   const [v, setV] = useState("");
   const [k, setK] = useState<string | null>(null);
   if ((page?.id ?? null) !== k) { setK(page?.id ?? null); setV(page?.title ?? ""); }
@@ -186,6 +229,27 @@ function RenameModal({ page, onClose }: { page: NotebookPage | null; onClose: ()
       <input className="input" autoFocus value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} />
     </Modal>
   );
+}
+
+type PageMeta = Pick<NotebookPage, "id" | "notebookId" | "order" | "title" | "template">;
+
+/** Asks the open page to save what is still waiting (used before export, search and copying a page). */
+const FLUSH_EVENT = "mine-note:flush";
+/** How many handwriting steps can be undone; older ones are dropped so memory stays flat. */
+const UNDO_MAX = 60;
+function flushEditors() { window.dispatchEvent(new Event(FLUSH_EVENT)); }
+
+/** Loads the newest copy of one page from the device before showing it. */
+function PageLoader({ id, ...rest }: { id: string; listOpen: boolean; toggleList: () => void; focus: boolean; setFocus: (v: boolean) => void; onNewPage: () => void }) {
+  const [page, setPage] = useState<NotebookPage | null | undefined>(undefined);
+  useEffect(() => {
+    let on = true;
+    db.pages.get(id).then((p) => { if (on) setPage(p ?? null); });
+    return () => { on = false; };
+  }, [id]);
+  if (page === undefined) return <div className="content"><span className="spinner" /></div>;
+  if (page === null) return null;
+  return <PageEditor page={page} {...rest} />;
 }
 
 function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: {
@@ -243,7 +307,8 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
   };
   useEffect(() => {
     window.addEventListener("pagehide", flush);
-    return () => { window.removeEventListener("pagehide", flush); flush(); };
+    window.addEventListener(FLUSH_EVENT, flush);
+    return () => { window.removeEventListener("pagehide", flush); window.removeEventListener(FLUSH_EVENT, flush); flush(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -292,13 +357,14 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
       }
     }
     undo.current.push(strokes);
+    if (undo.current.length > UNDO_MAX) undo.current.splice(0, undo.current.length - UNDO_MAX);
     redo.current = [];
     setStrokes(s);
     queue({ strokes: s });
     force((n) => n + 1);
   };
   const inkUndo = () => { const p = undo.current.pop(); if (!p) return; redo.current.push(strokes); setStrokes(p); queue({ strokes: p }); force((n) => n + 1); };
-  const inkRedo = () => { const p = redo.current.pop(); if (!p) return; undo.current.push(strokes); setStrokes(p); queue({ strokes: p }); force((n) => n + 1); };
+  const inkRedo = () => { const p = redo.current.pop(); if (!p) return; undo.current.push(strokes); if (undo.current.length > UNDO_MAX) undo.current.shift(); setStrokes(p); queue({ strokes: p }); force((n) => n + 1); };
 
   const setBoxes = (b: TextBox[]) => { setBoxesState(b); queue({ boxes: b }); };
   const addBox = (x: number, y: number) => {

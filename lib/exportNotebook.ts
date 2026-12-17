@@ -13,7 +13,7 @@ const col = (c: string | undefined, fb: string) => (c && /^[#a-zA-Z0-9(),.%\s-]+
 
 /** Pages keep the name "Trang N" they got when they were made; show their real place instead. */
 export const isAutoTitle = (t: string) => /^Trang \d+$/.test(t.trim());
-export const pageLabel = (p: NotebookPage, i: number) => (isAutoTitle(p.title) ? `Trang ${i + 1}` : p.title);
+export const pageLabel = (p: { title: string }, i: number) => (isAutoTitle(p.title) ? `Trang ${i + 1}` : p.title);
 
 /** True when the page has nothing on it at all. */
 export function pageIsEmpty(p: NotebookPage) {

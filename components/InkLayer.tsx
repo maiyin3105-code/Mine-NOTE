@@ -90,6 +90,11 @@ function cutStroke(s: Stroke, c: InkPoint, r: number): Stroke[] | null {
   return pieces;
 }
 
+/** True while a pen, eraser, lasso or selection drag is in use (and briefly after), so saving can wait for a pause. */
+let inkDown = false;
+let inkMovedAt = 0;
+export function inkBusy() { return inkDown || performance.now() - inkMovedAt < 400; }
+
 const MAX_AREA = 12_000_000; // keep under iPad Safari canvas limits
 
 function canvasScale(w: number, h: number) {
@@ -430,17 +435,20 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
       return;
     }
     const k = canvasScale(width, height);
-    const key = `${Math.round(width * k)}x${Math.round(height * k)}`;
+    // the highlighter layer only takes memory when the page uses the highlighter
+    const key = `${Math.round(width * k)}x${Math.round(height * k)}${hasHl ? "+hl" : ""}`;
     if (key !== sized.current) {
-      c.width = live.width = hl.width = Math.round(width * k);
-      c.height = live.height = hl.height = Math.round(height * k);
+      c.width = live.width = Math.round(width * k);
+      c.height = live.height = Math.round(height * k);
+      hl.width = hasHl ? c.width : 0;
+      hl.height = hasHl ? c.height : 0;
       sized.current = key;
     } else if (strokes === lastEmitted.current) {
       return; // already on screen
     }
     redrawBase(strokes);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [strokes, width, height, visible]);
+  }, [strokes, width, height, visible, hasHl]);
 
   // drop the lasso selection when leaving the lasso tool or when its strokes disappear (undo, erase…)
   useEffect(() => { if (tool !== "lasso") { setSel(null); setPasteAt(null); } }, [tool]);
@@ -499,6 +507,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     return () => {
       cancelAnimationFrame(raf.current);
       cancelAnimationFrame(dragRaf.current);
+      inkDown = false;
       // iPad Safari holds on to canvas memory until it is shrunk; after many page changes that made everything slow
       for (const c of canvases) if (c) c.width = c.height = 0;
       liveCtx.current = null;
@@ -666,6 +675,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     e.preventDefault();
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     if (e.pointerType === "pen") penDown.current = true;
+    inkDown = true;
     window.getSelection()?.removeAllRanges();
     if (tool === "eraser") {
       erasing.current = { list: [...strokesRef.current], changed: false, dirty: false, last: null, cursor: null, rect: null };
@@ -708,6 +718,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
   const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!cur.current && !erasing.current && !lasso.current) return;
     if (penOnly && e.pointerType === "touch") return;
+    inkMovedAt = performance.now();
     const rect = e.currentTarget.getBoundingClientRect();
     const native = e.nativeEvent as PointerEvent;
     const list = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
@@ -733,6 +744,8 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     if (tapMode) return;
     if (penOnly && e.pointerType === "touch") return;
     if (e.pointerType === "pen") { penDown.current = false; lastPen.current = performance.now(); }
+    inkDown = false;
+    inkMovedAt = performance.now();
     cancelAnimationFrame(raf.current);
     raf.current = 0;
     snap.current = null;
@@ -827,6 +840,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     if (!sel) return;
     dragStart.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
     dragOff.current = { dx: 0, dy: 0 };
+    inkDown = true;
     const ids = new Set(sel.ids);
     const picked = strokesRef.current.filter((s) => ids.has(s.id));
     // draw the selection once into its own small picture
@@ -856,6 +870,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     const st = dragStart.current;
     if (!st || st.id !== e.pointerId) return;
     dragOff.current = { dx: (e.clientX - st.x) / width, dy: (e.clientY - st.y) / width };
+    inkMovedAt = performance.now();
     if (!dragRaf.current) dragRaf.current = requestAnimationFrame(dragPaint);
   };
   const onBoxUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -863,6 +878,8 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     if (!st || st.id !== e.pointerId || !sel) return;
     dragStart.current = null;
     const dx = (e.clientX - st.x) / width, dy = (e.clientY - st.y) / width;
+    inkDown = false;
+    inkMovedAt = performance.now();
     endDragView();
     if (Math.hypot(dx, dy) * width < 2) { redrawBase(strokesRef.current); return; }
     const ids = new Set(sel.ids);

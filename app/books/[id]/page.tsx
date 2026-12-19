@@ -29,7 +29,7 @@ import { flushSync } from "react-dom";
 import type { StickyNote } from "@/lib/types";
 import { uid } from "@/lib/db";
 import { ERASER_SIZES } from "@/components/InkLayer";
-import InkLayer, { type InkTool } from "@/components/InkLayer";
+import InkLayer, { inkBusy, type InkTool } from "@/components/InkLayer";
 import InkToolbar, { inkProps, useBrushes } from "@/components/InkToolbar";
 import PaperBg, { LINE_GAPS, TemplateGrid } from "@/components/PaperBg";
 import { usePageTitle, useFocusMode } from "@/components/AppShell";
@@ -321,7 +321,12 @@ function PageEditor({ page, listOpen, toggleList, focus, setFocus, onNewPage }: 
     pending.current = { ...pending.current, ...patch };
     setSaved(false);
     window.clearTimeout(saveT.current);
-    saveT.current = window.setTimeout(flush, 600);
+    saveT.current = window.setTimeout(flushWhenIdle, 1500);
+  };
+  /** Saving copies the whole page, which can make the pen stutter on a full page; wait for a pause in writing. */
+  const flushWhenIdle = () => {
+    if (inkBusy()) { saveT.current = window.setTimeout(flushWhenIdle, 500); return; }
+    flush();
   };
   useEffect(() => {
     const onHide = () => flush(true);

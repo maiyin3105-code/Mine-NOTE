@@ -467,9 +467,8 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
       hl.width = hasHl ? c.width : 0;
       hl.height = hasHl ? c.height : 0;
       sized.current = key;
-    } else if (strokes === lastEmitted.current) {
-      shown.current = strokes;
-      return; // already on screen
+    } else if (strokes === shown.current) {
+      return; // already on screen (e.g. the stroke we just drew ourselves)
     } else if (shown.current) {
       // e.g. undo / redo: only the strokes that changed
       redrawDiff(shown.current, strokes);

@@ -354,6 +354,8 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
   const strokesRef = useRef(strokes);
   strokesRef.current = strokes;
   const lastEmitted = useRef<Stroke[] | null>(null);
+  /** The strokes currently drawn on the canvases (null: unknown, redraw everything). */
+  const shown = useRef<Stroke[] | null>(null);
   const sized = useRef("");
   const penDown = useRef(false);
   const lastPen = useRef(0);
@@ -417,6 +419,27 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     e.rect = { x: nx, y: ny, w: Math.max(r.x + r.w, x1) - nx, h: Math.max(r.y + r.h, y1) - ny };
   };
 
+  /** Area covered by some strokes (normalised by page width), with room for their thickness. */
+  const areaOf = (list: Stroke[]): Box | null => {
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (const st of list) {
+      const [x0, y0, x1, y1] = bbOf(st);
+      const m = (st.width / 1000) * 2 + 0.004;
+      if (x0 - m < a) a = x0 - m; if (y0 - m < b) b = y0 - m; if (x1 + m > c) c = x1 + m; if (y1 + m > d) d = y1 + m;
+    }
+    return a <= c ? { x: a, y: b, w: c - a, h: d - b } : null;
+  };
+  /** Redraws only where `next` differs from what is on screen (`prev`): the area of strokes that went away and
+   *  the area of strokes that came in. Redrawing every stroke of a full page is what made undo and moves stutter. */
+  const redrawDiff = (prev: Stroke[], next: Stroke[]) => {
+    const was = new Set(prev), now = new Set(next);
+    const gone = prev.filter((st) => !now.has(st)), added = next.filter((st) => !was.has(st));
+    const areas = [areaOf(gone), areaOf(added)].filter((r): r is Box => !!r);
+    const pageArea = (height / Math.max(1, width)) * 1; // page area in width² units
+    if (areas.reduce((t, r) => t + r.w * r.h, 0) > pageArea * 0.5) { redrawBase(next); return; }
+    for (const r of areas) redrawArea(next, r);
+  };
+
   const redrawBase = (list: Stroke[], hide?: Set<string>) => {
     redrawHl(list, null, hide);
     const ctx = ctxOf(baseRef.current);
@@ -432,6 +455,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     if (!visible || width < 1 || height < 1) {
       c.width = c.height = live.width = live.height = hl.width = hl.height = 0;
       sized.current = "";
+      shown.current = null;
       return;
     }
     const k = canvasScale(width, height);
@@ -444,9 +468,16 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
       hl.height = hasHl ? c.height : 0;
       sized.current = key;
     } else if (strokes === lastEmitted.current) {
+      shown.current = strokes;
       return; // already on screen
+    } else if (shown.current) {
+      // e.g. undo / redo: only the strokes that changed
+      redrawDiff(shown.current, strokes);
+      shown.current = strokes;
+      return;
     }
     redrawBase(strokes);
+    shown.current = strokes;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [strokes, width, height, visible, hasHl]);
 
@@ -737,6 +768,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
 
   const emit = (next: Stroke[]) => {
     lastEmitted.current = next;
+    shown.current = next;
     onChange(next);
   };
 
@@ -756,7 +788,8 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
       erasing.current = null;
       cursorBox.current = null;
       if (live) getLive()?.clearRect(0, 0, live.width, live.height);
-      if (er.changed) emit(er.list.map((st) => ({ ...st, points: st.points.map(round) }))); // round to keep storage small
+      // round the new pieces to keep storage small; untouched strokes stay the same objects (so undo can redraw just the change)
+      if (er.changed) { const before = new Set(strokesRef.current); emit(er.list.map((st) => (before.has(st) ? st : { ...st, points: st.points.map(round) }))); }
       return;
     }
     const lp = lasso.current;
@@ -861,7 +894,8 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
       }
     }
     setDragging(true);
-    redrawBase(strokesRef.current, ids);
+    // take the selection off the page by redrawing only its area
+    redrawDiff(strokesRef.current, strokesRef.current.filter((s) => !ids.has(s.id)));
     const ctx = getLive();
     if (live && ctx) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, live.width, live.height); }
     dragPaint();
@@ -881,10 +915,11 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     inkDown = false;
     inkMovedAt = performance.now();
     endDragView();
-    if (Math.hypot(dx, dy) * width < 2) { redrawBase(strokesRef.current); return; }
     const ids = new Set(sel.ids);
+    const without = strokesRef.current.filter((s) => !ids.has(s.id));
+    if (Math.hypot(dx, dy) * width < 2) { redrawDiff(without, strokesRef.current); return; }
     const next = strokesRef.current.map((s) => (ids.has(s.id) ? shift(s, dx, dy) : s));
-    redrawBase(next);
+    redrawDiff(without, next);
     setSel({ ids: sel.ids, box: { ...sel.box, x: sel.box.x + dx, y: sel.box.y + dy } });
     emit(next);
   };
@@ -892,7 +927,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     const ids = new Set(sel?.ids ?? []);
     const next = strokesRef.current.filter((s) => !ids.has(s.id));
     setSel(null);
-    redrawBase(next);
+    redrawDiff(strokesRef.current, next);
     emit(next);
   };
   const doCopy = () => setClip(selected().map((s) => ({ ...s, points: s.points.map((q) => ({ ...q })) })));
@@ -900,7 +935,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
   const doDuplicate = () => {
     const copies = selected().map((s) => shift(s, 0.025, 0.025, true));
     const next = [...strokesRef.current, ...copies];
-    redrawBase(next);
+    redrawDiff(strokesRef.current, next);
     const box = boundsOf(copies);
     setSel(box ? { ids: copies.map((s) => s.id), box } : null);
     emit(next);
@@ -912,7 +947,7 @@ export default function InkLayer({ width, height, strokes, tool, color, size, op
     const dx = pasteAt.x - (b.x + b.w / 2), dy = pasteAt.y - (b.y + b.h / 2);
     const copies = src.map((s) => shift(s, dx, dy, true));
     const next = [...strokesRef.current, ...copies];
-    redrawBase(next);
+    redrawDiff(strokesRef.current, next);
     const box = boundsOf(copies);
     setPasteAt(null);
     setSel(box ? { ids: copies.map((s) => s.id), box } : null);
